@@ -4,9 +4,11 @@
 
 ## 当前任务与库 API
 
-第一批新增公开 `scanner_rs::udp_probe` 库 API，包含 DNS、NTP、STUN 定向单播探测。该库保持独立；当前另有原生引擎通过 plan v2 将 DNS、EtherNet/IP、BACnet 单播接入任务。须配套更新服务端并完成端点投影迁移，详见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md)。NTP/STUN 尚未接入任务，不能据此声明可下发扫描。
+plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP 和 STUN。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
 
-UDP 任务自动尝试 DNS、EtherNet/IP ListIdentity 和 BACnet/IP（仅 IPv4），无需手动勾选协议。服务端将默认协议集写入 plan，节点能力和预算仍按该集合校验；目标和端口仍需明确配置。早期的 `udp_passive` 被动接收模式（EtherNet/IP I/O、OPC UA UADP）已随服务端模式收敛移除。
+UDP 任务默认选择 DNS、EtherNet/IP 和 BACnet/IP（仅 IPv4）。在控制台勾选 NTP 或 STUN，或通过 API 在 `required_services` 中明确传入 `ntp` 或 `stun`，再填写待识别的 UDP 端口。NTP 常用 `123`，STUN 常用 `3478`，也可填写自定义端口。每个所选协议会尝试每个指定端口。已有 `udp_passive` 历史记录仍可查看。
+
+先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按节点上报的协议能力和探测预算分配任务，旧节点可以继续领取默认的 UDP 任务。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
 
 ## 协议范围
 
@@ -36,21 +38,21 @@ UDP 任务自动尝试 DNS、EtherNet/IP ListIdentity 和 BACnet/IP（仅 IPv4�
 
 ## 当前任务与后续范围
 
-DNS TCP/UDP、DoH、DoT、VNC 及工业协议的实际范围见[完整支持矩阵](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md)。DNS/EtherNet/IP/BACnet 主动任务现已接入 plan v2；端点身份增加传输协议，既有部署须先完成配套服务端投影迁移。不能仅修改 TCP 过滤条件来启用 UDP，也不能将独立 NTP/STUN 库 API 当作可下发任务。
+DNS TCP/UDP、DoH、DoT、VNC 及工业协议的实际范围见[完整支持矩阵](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md)。UDP 任务继续使用 plan v2 和含传输协议的端点标识。
 
 [DNS 扩展计划](https://github.com/wshijiang/network-mapping/blob/main/docs/DNS_DOH_DOT_VNC_PLAN.md)与[工业协议计划](https://github.com/wshijiang/network-mapping/blob/main/docs/INDUSTRIAL_SERVICE_DETECTION_PLAN.md)保留分批设计历史，当前能力以支持矩阵和任务文档为准。
 
-尚待后续交付的范围包括 NTP/STUN 任务接入、Elasticsearch 原生明文/TLS Transport，以及 SNMP、NBNS、RPCbind、TFTP、SQL Browser、Memcached、SIP、CoAP、QUIC/DTLS 等专项协议；不计为本次发布支持。
+尚待后续交付的范围包括 Elasticsearch 原生明文/TLS Transport，以及 SNMP、NBNS、RPCbind、TFTP、SQL Browser、Memcached UDP、SIP、CoAP、QUIC/DTLS 等专项协议。
 
 ## 验证
 
-从扫描端仓库执行：
+从扫描端仓库执行以下命令。
 
 ```sh
-source /workspace/.cloud/env.sh
-CARGO_TARGET_DIR=/workspace/.cloud/scanner-target cargo test --locked --lib udp_probe
+cargo test --locked --lib udp_probe
+cargo test --locked --lib scan::engines::udp
 cargo fmt --check
-CARGO_TARGET_DIR=/workspace/.cloud/scanner-target cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
 测试包括协议正反例、回显、错误事务 ID、其他来源、超限数据、重试旧响应、无响应、取消及 IPv4/IPv6 回环。测试需要本地 UDP socket 权限；全部使用回环地址，不访问外部目标。它们不是线上节点或真实服务端到端验收。

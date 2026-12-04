@@ -1,3 +1,4 @@
+use super::engines::udp::INVENTORY_SERVICES;
 use crate::error::ScannerError;
 use crate::types::{DnsConfig, NucleiConfig, ServiceDetectionConfig};
 
@@ -92,10 +93,12 @@ impl ScanCapabilities {
                 0
             },
             service_protocols: if service.enabled {
-                vec![
+                [
                     "dns", "vnc", "dot", "doh", "modbus", "enip", "s7", "opcua", "mqtt", "mqtts",
-                    "dns_udp", "enip_udp", "bacnet",
                 ]
+                .into_iter()
+                .chain(INVENTORY_SERVICES)
+                .collect()
             } else {
                 vec![]
             },
@@ -135,7 +138,7 @@ impl ScanPlan {
                 || self.stages[0].kind != ScanStageKind::ServiceDetection
                 || !self.stages[0].required
                 || self.required_services.is_empty()
-                || self.required_services.len() > 3
+                || self.required_services.len() > INVENTORY_SERVICES.len()
                 || self
                     .required_services
                     .iter()
@@ -145,7 +148,7 @@ impl ScanPlan {
                 || self
                     .required_services
                     .iter()
-                    .any(|s| !matches!(s.as_str(), "dns_udp" | "enip_udp" | "bacnet"))
+                    .any(|service| !INVENTORY_SERVICES.contains(&service.as_str()))
                 || self.service_probe_options != crate::types::ServiceProbeOptions::default()
             {
                 return Err(ScannerError::Scan(
@@ -340,6 +343,18 @@ mod tests {
     }
 
     #[test]
+    fn validates_opted_in_udp_inventory_protocols() {
+        let plan: ScanPlan = serde_json::from_value(serde_json::json!({
+            "version": 2,
+            "profile": "udp_inventory",
+            "required_services": INVENTORY_SERVICES,
+            "stages": [{"type": "service_detection", "required": true}]
+        }))
+        .unwrap();
+        assert!(plan.validate().is_ok());
+    }
+
+    #[test]
     fn rejects_out_of_order_or_future_plans() {
         let mut plan = ScanPlan {
             service_probe_options: Default::default(),
@@ -389,6 +404,8 @@ mod tests {
             &NucleiConfig::default(),
         );
         assert!(inventory.profiles.contains(&"service_inventory"));
+        assert!(inventory.service_protocols.contains(&"ntp"));
+        assert!(inventory.service_protocols.contains(&"stun"));
 
         let dns = DnsConfig {
             enabled: true,

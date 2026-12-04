@@ -15,9 +15,18 @@ use tokio::{
     net::UdpSocket,
     time::{Duration, Instant, sleep, timeout_at},
 };
+
+pub(crate) const INVENTORY_SERVICES: [&str; 5] = ["dns_udp", "enip_udp", "bacnet", "ntp", "stun"];
+
 fn invalid(message: &str) -> ScannerError {
     ScannerError::Scan(message.into())
 }
+
+fn is_unicast(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    !ip.is_unspecified() && !ip.is_multicast() && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast())
+}
+
 /// Version 2 uses a UDP-only profile, so transport is explicit even on custom ports.
 pub(crate) fn targets(target: &TargetParams) -> Result<Vec<PortObservation>, ScannerError> {
     let mut ips = std::collections::BTreeSet::new();
@@ -39,10 +48,7 @@ pub(crate) fn targets(target: &TargetParams) -> Result<Vec<PortObservation>, Sca
             ));
         }
         for ip in net.hosts() {
-            if ip.is_unspecified()
-                || ip.is_multicast()
-                || matches!(ip,IpAddr::V4(ip) if ip.is_broadcast())
-            {
+            if !is_unicast(ip) {
                 return Err(invalid("UDP target must be unicast"));
             }
             ips.insert(ip);
@@ -142,18 +148,25 @@ async fn probe(
     })
     .await?;
     socket.connect(address).await?; // kernel filters response source IP and port
-    let dns = if service == "dns_udp" {
-        Some(Request::new(UdpService::Dns)?)
-    } else {
-        None
-    };
     let request = match service {
-        "dns_udp" => dns.as_ref().unwrap().bytes.clone(),
-        "enip_udp" => industrial::enip_request()?,
-        "bacnet" => vec![0x81, 0x0a, 0, 8, 1, 0, 0x10, 8],
+        "dns_udp" => Some(UdpService::Dns),
+        "ntp" => Some(UdpService::Ntp),
+        "stun" => Some(UdpService::Stun),
+        _ => None,
+    }
+    .map(Request::new)
+    .transpose()?;
+    let enip_request;
+    let payload: &[u8] = match (&request, service) {
+        (Some(request), _) => &request.bytes,
+        (_, "enip_udp") => {
+            enip_request = industrial::enip_request()?;
+            &enip_request
+        }
+        (_, "bacnet") => &[0x81, 0x0a, 0, 8, 1, 0, 0x10, 8],
         _ => return Ok(None),
     };
-    socket.send(&request).await?;
+    socket.send(payload).await?;
     let mut bytes = [0u8; 8193];
     for _ in 0..32 {
         let n = match timeout_at(deadline, socket.recv(&mut bytes)).await {
@@ -164,10 +177,11 @@ async fn probe(
         if n > 8192 {
             continue;
         }
-        let result = match service {
-            "dns_udp" => dns.as_ref().unwrap().identify(&bytes[..n]),
-            "enip_udp" => industrial::enip_response(&request, &bytes[..n]),
-            "bacnet" => bacnet_response(&bytes[..n]),
+        let response = &bytes[..n];
+        let result = match (&request, service) {
+            (Some(request), _) => request.identify(response),
+            (_, "enip_udp") => industrial::enip_response(payload, response),
+            (_, "bacnet") => bacnet_response(response),
             _ => None,
         };
         if result.is_some() {
@@ -187,7 +201,7 @@ pub(crate) async fn run(
         || config
             .required_services
             .iter()
-            .any(|s| !matches!(s.as_str(), "dns_udp" | "enip_udp" | "bacnet"))
+            .any(|service| !INVENTORY_SERVICES.contains(&service.as_str()))
     {
         return Err(invalid("UDP inventory requires explicit UDP protocols"));
     }
@@ -222,11 +236,7 @@ pub(crate) async fn run(
             j.start_block()?;
         }
         let ip: IpAddr = port.ip.parse().map_err(|_| invalid("invalid UDP IP"))?;
-        if port.port == 0
-            || ip.is_multicast()
-            || ip.is_unspecified()
-            || matches!(ip,IpAddr::V4(ip) if ip.is_broadcast())
-        {
+        if port.port == 0 || !is_unicast(ip) {
             return Err(invalid("invalid UDP endpoint"));
         }
         let mut part = Vec::new();
@@ -267,7 +277,7 @@ pub(crate) async fn run(
                 let name = match service.as_str() {
                     "dns_udp" => "dns",
                     "enip_udp" => "enip",
-                    _ => "bacnet",
+                    name => name,
                 };
                 let result = super::zgrab2::bounded_detail(
                     &json!({"result":result,"truncated":false}),
@@ -330,6 +340,14 @@ mod tests {
         );
         assert!(
             targets(&TargetParams {
+                ip: "::ffff:224.0.0.1".into(),
+                address_family: "ipv6".into(),
+                ..t.clone()
+            })
+            .is_err()
+        );
+        assert!(
+            targets(&TargetParams {
                 ip: "10.0.0.0/16".into(),
                 ..t
             })
@@ -370,6 +388,61 @@ mod tests {
             peer.await.unwrap();
         }
     }
+
+    #[tokio::test]
+    async fn inventory_reports_ntp_and_stun_with_their_own_evidence() {
+        for (service, host, family) in [("ntp", "127.0.0.1", "ipv4"), ("stun", "::1", "ipv6")] {
+            let socket = UdpSocket::bind((host, 0)).await.unwrap();
+            let ports = targets(&TargetParams {
+                ip: host.into(),
+                port: socket.local_addr().unwrap().port().to_string(),
+                rate: 1,
+                address_family: family.into(),
+            })
+            .unwrap();
+            let peer = tokio::spawn(async move {
+                let mut request = [0; 64];
+                let (length, from) = socket.recv_from(&mut request).await.unwrap();
+                let reply = if service == "ntp" {
+                    assert_eq!(length, 48);
+                    let mut reply = vec![0; 48];
+                    reply[0] = 0x24;
+                    reply[1] = 2;
+                    reply[24..32].copy_from_slice(&request[40..48]);
+                    reply
+                } else {
+                    assert_eq!(length, 20);
+                    let mut reply = request[..length].to_vec();
+                    reply[..4].copy_from_slice(&[1, 1, 0, 12]);
+                    reply.extend_from_slice(&[0, 1, 0, 8, 0, 1, 0, 1, 192, 0, 2, 1]);
+                    reply
+                };
+                socket.send_to(&reply, from).await.unwrap();
+            });
+            let config = ServiceDetectionConfig {
+                required_services: vec![service.into()],
+                server_rate_limit: 5,
+                ..Default::default()
+            };
+            let EngineOutcome::Completed(observations) =
+                run(&config, &ports, &AtomicBool::new(false), None)
+                    .await
+                    .unwrap()
+            else {
+                panic!("UDP inventory did not complete");
+            };
+            peer.await.unwrap();
+            assert_eq!(observations.len(), 1);
+            let observation = &observations[0];
+            assert_eq!(observation.service.as_deref(), Some(service));
+            assert_eq!(observation.protocol, "udp");
+            let data = observation.data.as_ref().unwrap();
+            assert_eq!(data["selected_probe"], service);
+            assert_eq!(data["evidence"][0]["module"], service);
+            assert!(!data.to_string().contains("192.0.2.1"));
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn final_udp_timeout_exhausts_stage_without_committing_endpoint() {
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
