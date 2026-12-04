@@ -60,6 +60,10 @@ pub(crate) async fn run_scan(
             "required service probes exceed endpoint budget".into(),
         ));
     }
+    let explicit_tcp_inventory = plan.has_inventory_only_tcp_services();
+    if explicit_tcp_inventory {
+        super::plan::explicit_inventory_ports(&target.port)?;
+    }
     // Reject capability mismatches before any engine starts: running port
     // discovery first only wastes time on a task this scanner cannot finish.
     // The conditions mirror the per-stage gates below.
@@ -82,6 +86,9 @@ pub(crate) async fn run_scan(
     service_detection.required_services = plan.required_services.clone();
     service_detection.probe_options = plan.service_probe_options.clone();
     apply_web_content_override(&mut service_detection, plan);
+    if explicit_tcp_inventory {
+        service_detection.jarm.enabled = false;
+    }
     let mut config = ScanRuntimeConfig {
         service_detection: &service_detection,
         ..config

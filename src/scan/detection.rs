@@ -36,9 +36,15 @@ pub(crate) enum ProbeKind {
     Enip,
     S7,
     Opcua,
+    Ldap,
+    Ldaps,
+    Amqp,
+    Amqps,
 }
 
 impl ProbeKind {
+    pub(crate) const INVENTORY_ONLY: [Self; 4] = [Self::Ldap, Self::Ldaps, Self::Amqp, Self::Amqps];
+
     pub(crate) const ALL: [Self; 31] = [
         Self::Modbus,
         Self::Enip,
@@ -139,6 +145,10 @@ impl ProbeKind {
             Self::Dot => "dot",
             Self::Doh => "doh",
             Self::Vnc => "vnc",
+            Self::Ldap => "ldap",
+            Self::Ldaps => "ldaps",
+            Self::Amqp => "amqp",
+            Self::Amqps => "amqps",
         }
     }
 
@@ -184,6 +194,10 @@ impl ProbeKind {
             Self::Redis => 6379,
             Self::Memcached => 11211,
             Self::Mongodb => 27017,
+            Self::Ldap => 389,
+            Self::Ldaps => 636,
+            Self::Amqp => 5672,
+            Self::Amqps => 5671,
         }
     }
 
@@ -211,11 +225,18 @@ impl ProbeKind {
                 | Self::Opcua
                 | Self::Mqtt
                 | Self::Mqtts
+                | Self::Ldap
+                | Self::Ldaps
+                | Self::Amqp
+                | Self::Amqps
         )
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|probe| probe.name() == name)
+        Self::ALL
+            .into_iter()
+            .chain(Self::INVENTORY_ONLY)
+            .find(|probe| probe.name() == name)
     }
 
     fn service(self) -> Option<&'static str> {

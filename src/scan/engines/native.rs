@@ -18,7 +18,11 @@ pub(crate) async fn probe(
     let response = timeout_at(deadline, async {
         if matches!(
             attempt.probe,
-            ProbeKind::Dot | ProbeKind::Doh | ProbeKind::Mqtts
+            ProbeKind::Dot
+                | ProbeKind::Doh
+                | ProbeKind::Mqtts
+                | ProbeKind::Ldaps
+                | ProbeKind::Amqps
         ) {
             super::encrypted_dns::probe(attempt, config)
                 .await
@@ -97,6 +101,11 @@ async fn handshake(
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connect timeout"))??;
     match attempt.probe {
+        ProbeKind::Ldap | ProbeKind::Amqp => {
+            super::tcp_inventory::handshake(&mut stream, attempt.probe, config.max_result_bytes)
+                .await
+                .map(|result| (None, result))
+        }
         ProbeKind::Enip | ProbeKind::S7 | ProbeKind::Opcua | ProbeKind::Mqtt => {
             super::industrial::handshake(&mut stream, attempt, config)
                 .await

@@ -2,6 +2,7 @@
 use super::{industrial, zgrab2::EngineOutcome};
 use crate::{
     error::ScannerError,
+    scan::plan::explicit_inventory_ports,
     scan::{PortObservation, ScanObservation, ServiceObservation},
     types::{ServiceDetectionConfig, TargetParams},
     udp_probe::{Request, UdpService},
@@ -54,29 +55,8 @@ pub(crate) fn targets(target: &TargetParams) -> Result<Vec<PortObservation>, Sca
             ips.insert(ip);
         }
     }
-    let mut ports = std::collections::BTreeSet::new();
-    for part in target.port.split(',') {
-        let mut range = part.trim().split('-');
-        let first: u16 = range
-            .next()
-            .unwrap_or("")
-            .parse()
-            .map_err(|_| invalid("invalid UDP port"))?;
-        let last: u16 = range
-            .next()
-            .map(str::parse)
-            .transpose()
-            .map_err(|_| invalid("invalid UDP port range"))?
-            .unwrap_or(first);
-        if range.next().is_some() || first == 0 || last < first || last - first > 31 {
-            return Err(invalid("UDP inventory supports at most 32 explicit ports"));
-        }
-        ports.extend(first..=last);
-        if ports.len() > 32 {
-            return Err(invalid("UDP inventory supports at most 32 explicit ports"));
-        }
-    }
-    if ips.is_empty() || ports.is_empty() {
+    let ports = explicit_inventory_ports(&target.port)?;
+    if ips.is_empty() {
         return Err(invalid("empty UDP targets"));
     }
     Ok(ips

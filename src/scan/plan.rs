@@ -1,8 +1,37 @@
+use super::detection::ProbeKind;
 use super::engines::udp::INVENTORY_SERVICES;
 use crate::error::ScannerError;
 use crate::types::{DnsConfig, NucleiConfig, ServiceDetectionConfig};
 
 pub(crate) const SCAN_PLAN_VERSION: u16 = 1;
+const LEGACY_TCP_SERVICES: [&str; 10] = [
+    "dns", "vnc", "dot", "doh", "modbus", "enip", "s7", "opcua", "mqtt", "mqtts",
+];
+
+pub(crate) fn explicit_inventory_ports(
+    expression: &str,
+) -> Result<std::collections::BTreeSet<u16>, ScannerError> {
+    let invalid = || ScannerError::Scan("inventory requires 1 to 32 explicit ports".into());
+    let mut ports = std::collections::BTreeSet::new();
+    for part in expression.split(',') {
+        let mut range = part.trim().split('-');
+        let first: u16 = range.next().unwrap_or("").parse().map_err(|_| invalid())?;
+        let last: u16 = range
+            .next()
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| invalid())?
+            .unwrap_or(first);
+        if range.next().is_some() || first == 0 || last < first || last - first > 31 {
+            return Err(invalid());
+        }
+        ports.extend(first..=last);
+        if ports.len() > 32 {
+            return Err(invalid());
+        }
+    }
+    Ok(ports)
+}
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ScanPlan {
@@ -93,12 +122,11 @@ impl ScanCapabilities {
                 0
             },
             service_protocols: if service.enabled {
-                [
-                    "dns", "vnc", "dot", "doh", "modbus", "enip", "s7", "opcua", "mqtt", "mqtts",
-                ]
-                .into_iter()
-                .chain(INVENTORY_SERVICES)
-                .collect()
+                LEGACY_TCP_SERVICES
+                    .into_iter()
+                    .chain(INVENTORY_SERVICES)
+                    .chain(ProbeKind::INVENTORY_ONLY.map(ProbeKind::name))
+                    .collect()
             } else {
                 vec![]
             },
@@ -107,6 +135,13 @@ impl ScanCapabilities {
 }
 
 impl ScanPlan {
+    pub(crate) fn has_inventory_only_tcp_services(&self) -> bool {
+        let protocols = ProbeKind::INVENTORY_ONLY.map(ProbeKind::name);
+        self.required_services
+            .iter()
+            .any(|service| protocols.contains(&service.as_str()))
+    }
+
     pub(crate) fn legacy(service: &ServiceDetectionConfig) -> Self {
         let mut stages = vec![ScanStageSpec {
             kind: ScanStageKind::PortDiscovery,
@@ -157,27 +192,17 @@ impl ScanPlan {
             }
             return Ok(());
         }
+        let inventory_only = ProbeKind::INVENTORY_ONLY.map(ProbeKind::name);
         if self
             .required_services
             .iter()
             .collect::<std::collections::HashSet<_>>()
             .len()
             != self.required_services.len()
-            || self.required_services.len() > 10
-            || self.required_services.iter().any(|s| {
-                !matches!(
-                    s.as_str(),
-                    "dns"
-                        | "vnc"
-                        | "dot"
-                        | "doh"
-                        | "modbus"
-                        | "enip"
-                        | "s7"
-                        | "opcua"
-                        | "mqtt"
-                        | "mqtts"
-                )
+            || self.required_services.iter().any(|service| {
+                let service = service.as_str();
+                !(LEGACY_TCP_SERVICES.contains(&service)
+                    || (self.profile == "service_inventory" && inventory_only.contains(&service)))
             })
             || (!self.required_services.is_empty()
                 && !self
@@ -352,6 +377,25 @@ mod tests {
         }))
         .unwrap();
         assert!(plan.validate().is_ok());
+    }
+
+    #[test]
+    fn extended_tcp_probes_only_accept_service_inventory_plans() {
+        let mut plan: ScanPlan = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "profile": "service_inventory",
+            "required_services": ["ldap", "ldaps", "amqp", "amqps"],
+            "stages": [
+                {"type": "port_discovery", "required": true},
+                {"type": "service_detection", "required": true}
+            ]
+        }))
+        .unwrap();
+        assert!(plan.validate().is_ok());
+        plan.profile = "vulnerability_scan".into();
+        assert!(plan.validate().is_err());
+        assert!(explicit_inventory_ports("389,636,5671-5672").is_ok());
+        assert!(explicit_inventory_ports("1-11000").is_err());
     }
 
     #[test]

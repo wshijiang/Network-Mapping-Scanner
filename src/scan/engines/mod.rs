@@ -6,6 +6,7 @@ pub(crate) mod web_content;
 pub(crate) mod zgrab2;
 
 pub(crate) mod native;
+mod tcp_inventory;
 
 pub(crate) mod encrypted_dns;
 

@@ -38,7 +38,7 @@ max_result_bytes = 65536
 - `required = false` 时，zgrab2 整体失败仍会上报 masscan 已发现的开放端口。
 - `strategy = "standard"` 按端口选择应用握手，HTTPS 端口同时尝试 DoH；默认 `adaptive` 结合端口线索、
   Banner、TLS 和 HTTP(S) 探测，再为未识别端点执行预算内的协议回退；`exhaustive`
-  会对每个 TCP 端点执行全部受支持模块。
+  会对每个 TCP 端点执行全部默认候选模块。
 - 465、990、993、995 和 8883 分别使用 SMTPS、FTPS、IMAPS、POP3S 和 MQTTS
   应用握手，不会只识别成通用 TLS；非标准端口确认存在 TLS 后会优先尝试这些安全协议。
 - `max_probes_per_endpoint` 限制 `adaptive` 模式对每个端点建立的探测连接数；
@@ -52,17 +52,25 @@ max_result_bytes = 65536
 
 ### DNS、加密 DNS、VNC 与工业协议
 
-原生 TCP 识别支持 `dns`、`vnc`、`dot`、`doh`、`enip`、`s7`、`opcua`、`mqtt`、`mqtts`；`modbus` 使用固定版 zgrab2 模块。所有已实现 TCP 协议均属于自动识别候选，无需在创建页选择。端口映射覆盖 TCP/53、853、5900–5909、502、44818、102、4840、1883、8883 等；HTTPS 端口追加 DoH 确认。工业协议参与标准端口、adaptive 回退及 exhaustive 探测。Modbus 沿用指定 Unit ID 和有界响应校验，每个 zgrab2 进程使用随机请求 ID；关联的合法异常仍确认协议。MQTT/MQTTS 使用原生有界 CONNECT/CONNACK，支持 3.1.1/5.0 及合法认证拒绝。
+原生 TCP 默认候选包括 `dns`、`vnc`、`dot`、`doh`、`enip`、`s7`、`opcua`、`mqtt`、`mqtts`；`modbus` 使用固定版 zgrab2 模块。这些协议无需在创建页选择。端口映射覆盖 TCP/53、853、5900–5909、502、44818、102、4840、1883、8883 等；HTTPS 端口追加 DoH 确认。工业协议参与标准端口、adaptive 回退及 exhaustive 探测。Modbus 沿用指定 Unit ID 和有界响应校验，每个 zgrab2 进程使用随机请求 ID；关联的合法异常仍确认协议。MQTT/MQTTS 使用原生有界 CONNECT/CONNACK，支持 3.1.1/5.0 及合法认证拒绝。
 
 Modbus 改由 zgrab2 执行后会遵守其 blocklist；旧版原生 Modbus 不受该列表约束。镜像包含上游默认列表，其中屏蔽 RFC 1918 私有地址，因此内网节点需要部署方按实际授权配置 zgrab2 blocklist。被阻止的目标不会识别为 Modbus，扫描器会记录 `ModbusTargetsBlocklisted` 警告。
 
-TCP 默认省略或留空 `scan_plan.required_services`，使用完整自动识别策略；旧 API 的非空列表仍可限制探测范围。`service_probe_options` 无需选择协议即可提供 TLS 服务名、DoH 单一路径、额外公开 CA、Modbus Unit ID、S7 TSAP 和 MQTT 版本。TLS 默认验证证书并固定连接目标 IP，不重定向或绕过验证。非标准端口可能受节点探测预算和超时限制，自动识别不保证每次执行都尝试所有协议；HTTPS 成功后会在剩余预算内细分 DoH，合法 RFB 问候也可直接确认非标准端口的 VNC。
+TCP 默认省略或留空 `scan_plan.required_services`，使用常规自动识别策略。非空列表可指定探测范围。`service_probe_options` 可提供 TLS 服务名、DoH 单一路径、额外公开 CA、Modbus Unit ID、S7 TSAP 和 MQTT 版本。TLS 默认验证证书并固定连接目标 IP。非标准端口的覆盖取决于探测预算和超时。HTTPS 成功后会在剩余预算内细分 DoH，合法 RFB 问候也可直接确认非标准端口的 VNC。
 
 UDP 使用 plan v2 的 `udp_inventory`，支持 DNS、EtherNet/IP、经典 BACnet/IP 单播以及显式选用的 NTP、STUN，无需 masscan 命中。无有效响应不判定开放或关闭。当前每任务仅一种传输，不支持 UDP 域名后续任务。旧版本的 `udp_passive` 被动接收模式已移除，节点不再声明 `opcua_pubsub` / `enip_io` 协议能力。
 
 节点声明协议能力及 `max_service_probes`；所选协议数不得超过节点预算。原生引擎共用累计期限、取消、限速及 ACK 检查点；UDP 限制最多 256 个地址、最多 32 个明确端口。
 
 完整支持矩阵、任务示例、参数边界和配套服务端投影迁移见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md)。Worker 必须配套 [IPC 3 模块包](MODULE_UPDATES.md)。
+
+### LDAP/LDAPS 与 AMQP/AMQPS
+
+在控制台「服务识别 → 指定 TCP 协议」勾选 LDAP、LDAPS、AMQP 或 AMQPS，再填写最多 32 个明确的 TCP 端口。常用端口依次为 `389`、`636`、`5672`、`5671`，也可指定自定义端口。所选协议只对任务发现的开放端点执行验证。通过 API 创建时使用 `service_inventory` 和非空的 `required_services`。
+
+LDAP 仅尝试匿名 Root DSE 查询并记录关联的结果码。AMQP 支持 0-9-1，在服务端返回 `Connection.Start` 后停止。LDAPS 和 AMQPS 在发送应用请求前验证证书和服务名，可通过高级参数设置 SNI 和额外公开 CA。显式盘点用现有的请求预算、限速、取消和检查点，不执行 JARM 额外采集。
+
+Elasticsearch REST 由 HTTP 技术栈规则识别。节点间 Transport 使用独立二进制协议，端口号和通用 TLS 证据不足以确认该协议。[REST 识别说明](https://github.com/wshijiang/network-mapping/blob/main/docs/WEB_DETECTION.md#elasticsearch-与-opensearch-rest)
 
 ## RDP 识别与故障排查
 
