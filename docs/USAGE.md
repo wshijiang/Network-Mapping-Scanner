@@ -25,24 +25,21 @@
 enabled = true
 required = false
 strategy = "adaptive"
-max_probes_per_endpoint = 8
+max_probes_per_endpoint = 37
 confidence_threshold = 80
 zgrab_path = "zgrab2"
 senders = 200
 server_rate_limit = 20
 connect_timeout_seconds = 5
-target_timeout_seconds = 15
+target_timeout_seconds = 10
 max_result_bytes = 65536
 ```
 
 - `required = false` 时，zgrab2 整体失败仍会上报 masscan 已发现的开放端口。
-- `strategy = "standard"` 按端口选择应用握手，HTTPS 端口同时尝试 DoH；默认 `adaptive` 结合端口线索、
-  Banner、TLS 和 HTTP(S) 探测，再为未识别端点执行预算内的协议回退；`exhaustive`
-  会对每个 TCP 端点执行全部默认候选模块。
+- `strategy = "standard"` 按端口选择应用握手，HTTPS 端口同时尝试 DoH。默认 `adaptive` 首轮结合端口线索、Banner、TLS 和 HTTP(S)，然后每轮为每个仍待确认的 TCP 端点尝试一个候选。确认具体服务后停止普通回退，HTTPS 可继续做 DoH 细分。`exhaustive` 会批量执行全部自动候选。
 - 465、990、993、995 和 8883 分别使用 SMTPS、FTPS、IMAPS、POP3S 和 MQTTS
   应用握手，不会只识别成通用 TLS；非标准端口确认存在 TLS 后会优先尝试这些安全协议。
-- `max_probes_per_endpoint` 限制 `adaptive` 模式对每个端点建立的探测连接数；
-  `confidence_threshold` 控制写入 `service` 字段所需的最低置信度。
+- `max_probes_per_endpoint` 限制 `adaptive` 模式每个端点的探测数，默认 37，可覆盖全部候选。`target_timeout_seconds` 默认为 10 秒。`confidence_threshold` 控制写入 `service` 字段所需的最低置信度。阶段超时时，已确认结果仍会上报，受影响的其余端点显示「识别未完成」。
 - service observation 只保留最终服务关联的应用握手；应用模块已经包含 TLS 时不重复保存，
   HTTPS 则额外关联一份独立 TLS 握手。未识别端点不保存全部失败详情。
 - 上传批次同时限制为最多 500 条 observation 和最多 8 MiB JSON，避免少量大握手产生超大请求。
@@ -66,7 +63,7 @@ UDP 使用 plan v2 的 `udp_inventory`，无需 masscan 命中。无有效响应
 
 ### LDAP/LDAPS 与 AMQP/AMQPS
 
-在控制台「服务识别 → 指定 TCP 协议」勾选 LDAP、LDAPS、AMQP 或 AMQPS，再填写最多 32 个明确的 TCP 端口。常用端口依次为 `389`、`636`、`5672`、`5671`，也可指定自定义端口。所选协议只对任务发现的开放端点执行验证。通过 API 创建时使用 `service_inventory` 和非空的 `required_services`。
+LDAP、LDAPS、AMQP 和 AMQPS 都可自动识别。若要只探测指定协议，在控制台「服务识别 → 指定 TCP 协议」勾选并填写最多 32 个明确的 TCP 端口。常用端口依次为 `389`、`636`、`5672`、`5671`，也可指定自定义端口。API 定向盘点使用 `service_inventory` 和非空的 `required_services`。
 
 LDAP 仅尝试匿名 Root DSE 查询并记录关联的结果码。AMQP 支持 0-9-1，在服务端返回 `Connection.Start` 后停止。LDAPS 和 AMQPS 在发送应用请求前验证证书和服务名，可通过高级参数设置 SNI 和额外公开 CA。显式盘点用现有的请求预算、限速、取消和检查点，不执行 JARM 额外采集。
 
@@ -91,8 +88,7 @@ RDP 交给 zgrab2 的 `rdp` 模块，默认端口 TCP/3389；显式选择 `rdp` 
 协商拒绝仍能确认 RDP；已协商 `ssl`/`hybrid`/`hybrid_ex` 后 TLS 或 NTLM 失败时，
 节点仍保留 RDP 服务类型，同时在 `evidence[].status` 保留原始失败状态。
 无协商证据的失败不识别为 RDP。旧式 Standard RDP 的识别遵循上游模块行为。
-阶段期限、连接/目标超时、取消与限速继续生效；默认 adaptive 的 8 次预算不保证未知
-非标准端口会尝试 RDP，需要确定执行时显式选择该协议。
+阶段期限、连接和目标超时、取消与限速继续生效。默认 adaptive 会为未确认的非标准端口逐轮尝试候选，降低预算或达到阶段期限时可能未轮到 RDP。
 
 出现 `could not find option group` 且涉及 `rdp`，先核对正在运行的 zgrab2 是否为上述提交。
 外部引擎配置只包含本批使用的模块；升级时需同时替换模块包中的引擎，不能只替换 Agent。

@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **TCP 逐轮回退** `adaptive` 在同一端点逐个尝试剩余协议，确认具体服务后停止。默认预算覆盖 37 个候选，单次服务探测默认超时为 10 秒。阶段超时保留已确认结果，并标记未完成端点。[使用说明](USAGE.md#检测方式与-jarm-主动采集)
+
 - **服务协议扩展** UDP 默认候选加入 SNMPv3、CoAP、RPCbind v4 与 SQL Browser。TCP 自动识别加入 SQL Server TDS PRELOGIN 和 RPCbind v4，支持非标准端口的预算内回退。[UDP 使用说明](UDP_DETECTION.md) · [TCP 使用说明](USAGE.md#tds-与-rpcbind)
 
 - **UDP 首次确认后停止探测** 按任务协议顺序逐个尝试。每个 IP 与 UDP 端口确认首个服务后，跳过该端点的其余协议并继续处理下一端点。[使用说明](UDP_DETECTION.md#当前任务与库-api)

@@ -179,11 +179,14 @@ pub(crate) async fn run_scan(
                 match run_services(&mut config, &ports, target, cancel_requested).await {
                     Ok(zgrab2::EngineOutcome::Completed(enrichment)) => services.extend(enrichment),
                     Ok(zgrab2::EngineOutcome::Partial(enrichment, reason)) => {
-                        if required {
+                        let retain_incomplete = plan.profile != "udp_inventory"
+                            && config.service_detection.automatic_adaptive()
+                            && zgrab2::is_probe_timeout(&reason);
+                        if required && !retain_incomplete {
                             return Err(ScannerError::Scan(reason));
                         }
                         tracing::warn!(event="ServiceDetectionIncomplete", error_code=%reason,
-                            outcome="partial_services_and_ports_preserved", "optional service detection stopped before completion");
+                            outcome="partial_services_and_ports_preserved", "service detection stopped before completion");
                         services.extend(enrichment);
                     }
                     Ok(zgrab2::EngineOutcome::Cancelled) => return Ok(ScanOutcome::Cancelled),

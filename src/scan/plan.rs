@@ -88,6 +88,7 @@ pub(crate) struct ScanCapabilities {
     pub(crate) stages: Vec<&'static str>,
     pub(crate) explicit_dns_resolvers: bool,
     pub(crate) max_service_probes: usize,
+    pub(crate) max_supported_service_probes: usize,
     pub(crate) service_protocols: Vec<&'static str>,
 }
 
@@ -116,6 +117,7 @@ impl ScanCapabilities {
             profiles,
             stages,
             explicit_dns_resolvers: dns.enabled,
+            max_supported_service_probes: super::MAX_SERVICE_PROBES,
             max_service_probes: if service.enabled {
                 service.max_probes_per_endpoint
             } else {
