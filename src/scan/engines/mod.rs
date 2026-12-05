@@ -9,6 +9,7 @@ pub(crate) mod native;
 mod tcp_inventory;
 
 pub(crate) mod encrypted_dns;
+mod http3;
 
 pub(crate) mod industrial;
 mod inventory_protocols;

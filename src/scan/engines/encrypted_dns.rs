@@ -39,7 +39,7 @@ fn http_error(error: reqwest::Error) -> io::Error {
     }
     io::Error::new(io::ErrorKind::ConnectionAborted, "HTTP connection failed")
 }
-fn tls_config(config: &ServiceDetectionConfig) -> io::Result<rustls::ClientConfig> {
+pub(super) fn tls_config(config: &ServiceDetectionConfig) -> io::Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     for cert in rustls_native_certs::load_native_certs().certs {
         let _ = roots.add(cert);

@@ -1,5 +1,5 @@
 //! Explicit, bounded UDP service discovery. Silence is never an open/closed assertion.
-use super::{industrial, inventory_protocols, zgrab2::EngineOutcome};
+use super::{http3, industrial, inventory_protocols, zgrab2::EngineOutcome};
 use crate::{
     error::ScannerError,
     scan::plan::explicit_inventory_ports,
@@ -17,7 +17,7 @@ use tokio::{
     time::{Duration, Instant, sleep, timeout_at},
 };
 
-pub(crate) const INVENTORY_SERVICES: [&str; 9] = [
+pub(crate) const INVENTORY_SERVICES: [&str; 10] = [
     "dns_udp",
     "enip_udp",
     "bacnet",
@@ -27,6 +27,7 @@ pub(crate) const INVENTORY_SERVICES: [&str; 9] = [
     "coap",
     "rpcbind_udp",
     "sql_browser",
+    "http3",
 ];
 
 fn invalid(message: &str) -> ScannerError {
@@ -198,6 +199,11 @@ pub(crate) async fn run(
     {
         return Err(invalid("UDP inventory requires explicit UDP protocols"));
     }
+    let http3_client = config
+        .required_services
+        .iter()
+        .any(|service| service == "http3")
+        .then(|| http3::client_config(config));
     let start = Instant::now();
     let prior = journal.as_ref().map_or(0, |j| j.state.elapsed_ms);
     let deadline = start
@@ -247,7 +253,25 @@ pub(crate) async fn run(
             }
             let end =
                 deadline.min(Instant::now() + Duration::from_secs(config.target_timeout_seconds));
-            let future = probe(SocketAddr::new(ip, port.port), service, end);
+            let target = SocketAddr::new(ip, port.port);
+            let future = async {
+                if service == "http3" {
+                    match &http3_client {
+                        Some(Ok(client)) => {
+                            http3::probe(
+                                target,
+                                client,
+                                config.probe_options.server_name.as_deref(),
+                                end,
+                            )
+                            .await
+                        }
+                        _ => Ok(None),
+                    }
+                } else {
+                    probe(target, service, end).await
+                }
+            };
             tokio::pin!(future);
             let result = loop {
                 tokio::select! { result=&mut future=>break result, _=sleep(Duration::from_millis(20))=>{if cancel.load(Ordering::Relaxed){return Ok(EngineOutcome::Cancelled);}}}

@@ -170,6 +170,15 @@ impl ScanPlan {
             .validate()
             .map_err(ScannerError::Scan)?;
         if self.profile == "udp_inventory" {
+            let udp_tls = self
+                .required_services
+                .iter()
+                .any(|service| service == "http3");
+            let mut options = self.service_probe_options.clone();
+            if udp_tls {
+                options.server_name = None;
+                options.tls_ca_pem = None;
+            }
             if self.version != 2
                 || self.stages.len() != 1
                 || self.stages[0].kind != ScanStageKind::ServiceDetection
@@ -186,7 +195,7 @@ impl ScanPlan {
                     .required_services
                     .iter()
                     .any(|service| !INVENTORY_SERVICES.contains(&service.as_str()))
-                || self.service_probe_options != crate::types::ServiceProbeOptions::default()
+                || options != crate::types::ServiceProbeOptions::default()
             {
                 return Err(ScannerError::Scan(
                     "invalid version 2 UDP inventory plan".into(),
@@ -371,14 +380,17 @@ mod tests {
 
     #[test]
     fn validates_opted_in_udp_inventory_protocols() {
-        let plan: ScanPlan = serde_json::from_value(serde_json::json!({
+        let mut plan: ScanPlan = serde_json::from_value(serde_json::json!({
             "version": 2,
             "profile": "udp_inventory",
             "required_services": INVENTORY_SERVICES,
+            "service_probe_options": {"server_name":"probe.test"},
             "stages": [{"type": "service_detection", "required": true}]
         }))
         .unwrap();
         assert!(plan.validate().is_ok());
+        plan.required_services.retain(|service| service != "http3");
+        assert!(plan.validate().is_err());
     }
 
     #[test]

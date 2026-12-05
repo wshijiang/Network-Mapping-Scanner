@@ -4,13 +4,13 @@
 
 ## 当前任务与库 API
 
-plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP、STUN、SNMPv3、CoAP、RPCbind v4 和 SQL Browser。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
+plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP、STUN、SNMPv3、CoAP、RPCbind v4、SQL Browser 和 HTTP/3。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
 
-UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMPv3、CoAP、RPCbind v4 和 SQL Browser，填写常用或自定义 UDP 端口即可。NTP 和 STUN 仍可显式选择。要缩小探测范围，可在控制台调整勾选，或在 API 的 `required_services` 中传入协议列表。已有 `udp_passive` 历史记录仍可查看。
+UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMPv3、CoAP、RPCbind v4、SQL Browser 和 HTTP/3，填写常用或自定义 UDP 端口即可。NTP 和 STUN 仍可显式选择。要缩小探测范围，可在控制台调整勾选，或在 API 的 `required_services` 中传入协议列表。已有 `udp_passive` 历史记录仍可查看。
 
 扫描节点在每个 IP 与 UDP 端口上按任务中的协议顺序探测。首次收到有效且匹配的响应后记录该服务，跳过该端点的剩余协议，然后处理下一端点。当前协议未确认时继续尝试下一个适用协议。控制台按列表显示顺序提交已选协议，API 可通过 `required_services` 的顺序指定探测优先级。
 
-先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按任务保存的协议列表和节点的探测预算分配任务。新增默认 UDP 任务需要支持七个默认候选的节点。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
+先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按任务保存的协议列表和节点的探测预算分配任务。新建默认 UDP 任务需要支持八个默认候选的节点。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
 
 ## 协议范围
 
@@ -23,8 +23,11 @@ UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMP
 | CoAP（5683） | 根资源的可确认 GET | 校验同一消息的 ACK、Token 和响应结构，保留响应码；空 ACK 保持未确认 |
 | RPCbind v4（111） | ONC RPC NULL | 校验请求关联和接受状态，保留 RPCbind 版本；不查询注册表 |
 | SQL Browser（1434） | SSRP 单播发现 | 按来源端点和接收窗口关联，校验实例记录，只保留实例数 |
+| HTTP/3（443） | QUIC 握手，ALPN `h3` | 固定目标 IP 和端口，完成证书校验和 `h3` 协商后记录握手证据 |
 
-使用现有 Tokio 1、Hickory 0.26 和 ring，无新增依赖或锁文件变更。请求 ID 使用平台安全随机源；每次重试更换。NTP 当前只接受基本 48 字节响应，带认证/扩展的其他长度保守保持未确认。STUN 不执行 TURN Allocate，也不据此证明提供 TURN 中继。
+HTTP/3 使用 Quinn 和现有 rustls 证书配置。证书签给域名时，在高级识别参数中填写 TLS 服务名（API 为 `service_probe_options.server_name`）。省略时按目标 IP 验证证书。私有 CA 可通过 `tls_ca_pem` 增加。TLS 服务名仅用于 SNI 和证书验证，连接始终使用任务中的 IP 和端口。探测遵守任务的单次超时及取消信号，每次最多发送 32 个 QUIC 数据报，无 HTTP 请求。
+
+请求 ID 使用平台安全随机源，每次重试更换。NTP 当前只接受基本 48 字节响应，带认证或扩展的其他长度保持未确认。STUN 仅执行 Binding 探测。
 
 ## API 与边界
 
@@ -48,7 +51,7 @@ DNS TCP/UDP、DoH、DoT、VNC 及工业协议的实际范围见[完整支持矩�
 
 [DNS 扩展计划](https://github.com/wshijiang/network-mapping/blob/main/docs/DNS_DOH_DOT_VNC_PLAN.md)与[工业协议计划](https://github.com/wshijiang/network-mapping/blob/main/docs/INDUSTRIAL_SERVICE_DETECTION_PLAN.md)保留分批设计历史，当前能力以支持矩阵和任务文档为准。
 
-SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带响应的明文单播端点。尚待后续交付的范围包括 Elasticsearch 原生 Transport、NBNS、TFTP、Memcached UDP、SIP、QUIC 和 DTLS。
+SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带响应的明文单播端点。HTTP/3 的证据范围为证书已验证的 `h3` 握手。Elasticsearch 原生 Transport、NBNS、TFTP、Memcached UDP、SIP、DTLS、通用 QUIC 与 mDNS/SSDP 发现暂未提供。
 
 ## 验证
 
@@ -57,6 +60,7 @@ SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带�
 ```sh
 cargo test --locked --lib udp_probe
 cargo test --locked --lib scan::engines::udp
+cargo test --locked --lib scan::engines::http3
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
