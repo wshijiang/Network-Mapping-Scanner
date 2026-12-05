@@ -60,6 +60,10 @@ pub(crate) async fn run_scan(
             "required service probes exceed endpoint budget".into(),
         ));
     }
+    let explicit_tcp_inventory = plan.has_inventory_only_tcp_services();
+    if explicit_tcp_inventory {
+        super::plan::explicit_inventory_ports(&target.port)?;
+    }
     // Reject capability mismatches before any engine starts: running port
     // discovery first only wastes time on a task this scanner cannot finish.
     // The conditions mirror the per-stage gates below.
@@ -82,6 +86,9 @@ pub(crate) async fn run_scan(
     service_detection.required_services = plan.required_services.clone();
     service_detection.probe_options = plan.service_probe_options.clone();
     apply_web_content_override(&mut service_detection, plan);
+    if explicit_tcp_inventory {
+        service_detection.jarm.enabled = false;
+    }
     let mut config = ScanRuntimeConfig {
         service_detection: &service_detection,
         ..config
@@ -172,11 +179,14 @@ pub(crate) async fn run_scan(
                 match run_services(&mut config, &ports, target, cancel_requested).await {
                     Ok(zgrab2::EngineOutcome::Completed(enrichment)) => services.extend(enrichment),
                     Ok(zgrab2::EngineOutcome::Partial(enrichment, reason)) => {
-                        if required {
+                        let retain_incomplete = plan.profile != "udp_inventory"
+                            && config.service_detection.automatic_adaptive()
+                            && zgrab2::is_probe_timeout(&reason);
+                        if required && !retain_incomplete {
                             return Err(ScannerError::Scan(reason));
                         }
                         tracing::warn!(event="ServiceDetectionIncomplete", error_code=%reason,
-                            outcome="partial_services_and_ports_preserved", "optional service detection stopped before completion");
+                            outcome="partial_services_and_ports_preserved", "service detection stopped before completion");
                         services.extend(enrichment);
                     }
                     Ok(zgrab2::EngineOutcome::Cancelled) => return Ok(ScanOutcome::Cancelled),

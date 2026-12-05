@@ -605,18 +605,24 @@ impl Default for ServiceDetectionConfig {
             enabled: false,
             required: false,
             strategy: ServiceDetectionStrategy::Adaptive,
-            max_probes_per_endpoint: 8,
+            max_probes_per_endpoint: crate::scan::MAX_SERVICE_PROBES,
             confidence_threshold: 80,
             zgrab_path: "zgrab2".into(),
             senders: 200,
             server_rate_limit: 20,
             connect_timeout_seconds: 5,
-            target_timeout_seconds: 15,
+            target_timeout_seconds: 10,
             max_result_bytes: 65_536,
             web_content: WebContentConfig::default(),
             xmrig_summary: false,
             jarm: JarmConfig::default(),
         }
+    }
+}
+
+impl ServiceDetectionConfig {
+    pub(crate) fn automatic_adaptive(&self) -> bool {
+        self.required_services.is_empty() && self.strategy == ServiceDetectionStrategy::Adaptive
     }
 }
 

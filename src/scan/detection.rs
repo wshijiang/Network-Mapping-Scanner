@@ -36,10 +36,29 @@ pub(crate) enum ProbeKind {
     Enip,
     S7,
     Opcua,
+    Ldap,
+    Ldaps,
+    Amqp,
+    Amqps,
+    Mssql,
+    Rpcbind,
+    ElasticsearchTransport,
 }
 
 impl ProbeKind {
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const AUTOMATIC_PROBE_COUNT: usize = Self::ALL.len();
+
+    pub(crate) const INVENTORY_ONLY: [Self; 7] = [
+        Self::Ldap,
+        Self::Ldaps,
+        Self::Amqp,
+        Self::Amqps,
+        Self::Mssql,
+        Self::Rpcbind,
+        Self::ElasticsearchTransport,
+    ];
+
+    pub(crate) const ALL: [Self; 38] = [
         Self::Modbus,
         Self::Enip,
         Self::S7,
@@ -71,13 +90,23 @@ impl ProbeKind {
         Self::Ftps,
         Self::Pop3s,
         Self::Imaps,
+        Self::Mssql,
+        Self::Rpcbind,
+        Self::Ldap,
+        Self::Ldaps,
+        Self::Amqp,
+        Self::Amqps,
+        Self::ElasticsearchTransport,
     ];
 
-    const ADAPTIVE_FALLBACK: [Self; 20] = [
+    const ADAPTIVE_FALLBACK: [Self; 23] = [
         Self::Redis,
         Self::Mysql,
         Self::Postgres,
         Self::Mongodb,
+        Self::Mssql,
+        Self::Rpcbind,
+        Self::ElasticsearchTransport,
         Self::Mqtt,
         Self::Smb,
         Self::Rdp,
@@ -96,7 +125,7 @@ impl ProbeKind {
         Self::Imap,
     ];
 
-    const ADAPTIVE_TLS_FALLBACK: [Self; 7] = [
+    const ADAPTIVE_TLS_FALLBACK: [Self; 8] = [
         Self::Mqtts,
         Self::Smtps,
         Self::Imaps,
@@ -104,6 +133,7 @@ impl ProbeKind {
         Self::Ftps,
         Self::Dot,
         Self::Doh,
+        Self::ElasticsearchTransport,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -139,6 +169,13 @@ impl ProbeKind {
             Self::Dot => "dot",
             Self::Doh => "doh",
             Self::Vnc => "vnc",
+            Self::Ldap => "ldap",
+            Self::Ldaps => "ldaps",
+            Self::Amqp => "amqp",
+            Self::Amqps => "amqps",
+            Self::Mssql => "mssql",
+            Self::Rpcbind => "rpcbind",
+            Self::ElasticsearchTransport => "elasticsearch_transport",
         }
     }
 
@@ -184,6 +221,13 @@ impl ProbeKind {
             Self::Redis => 6379,
             Self::Memcached => 11211,
             Self::Mongodb => 27017,
+            Self::Ldap => 389,
+            Self::Ldaps => 636,
+            Self::Amqp => 5672,
+            Self::Amqps => 5671,
+            Self::Mssql => 1433,
+            Self::Rpcbind => 111,
+            Self::ElasticsearchTransport => 9300,
         }
     }
 
@@ -211,6 +255,13 @@ impl ProbeKind {
                 | Self::Opcua
                 | Self::Mqtt
                 | Self::Mqtts
+                | Self::Ldap
+                | Self::Ldaps
+                | Self::Amqp
+                | Self::Amqps
+                | Self::Mssql
+                | Self::Rpcbind
+                | Self::ElasticsearchTransport
         )
     }
 
@@ -268,6 +319,15 @@ pub(crate) fn initial_attempts(
                 }
                 ServiceDetectionStrategy::Adaptive => {
                     let mut probes = port_probes(port, config.max_probes_per_endpoint);
+                    if let Some(probe) = match port {
+                        389 => Some(ProbeKind::Ldap),
+                        636 => Some(ProbeKind::Ldaps),
+                        5672 => Some(ProbeKind::Amqp),
+                        5671 => Some(ProbeKind::Amqps),
+                        _ => None,
+                    } {
+                        probes.insert(0, probe);
+                    }
                     for probe in [
                         ProbeKind::Banner,
                         ProbeKind::Tls,
@@ -297,8 +357,7 @@ pub(crate) fn fallback_attempts(
     evidence: &[ProbeEvidence],
     config: &ServiceDetectionConfig,
 ) -> Vec<ProbeAttempt> {
-    if !config.required_services.is_empty() || config.strategy != ServiceDetectionStrategy::Adaptive
-    {
+    if !config.automatic_adaptive() {
         return Vec::new();
     }
 
@@ -354,33 +413,30 @@ pub(crate) fn fallback_attempts(
         if confident.contains(&(ip.clone(), port)) && !refine_https {
             continue;
         }
-        let mut remaining = config
-            .max_probes_per_endpoint
-            .saturating_sub(*counts.get(&(ip.clone(), port)).unwrap_or(&0));
+        if counts.get(&(ip.clone(), port)).copied().unwrap_or(0) >= config.max_probes_per_endpoint {
+            continue;
+        }
         // Banner already covers server-first text protocols well, so spend the
         // bounded fallback budget on binary/client-first protocols first.
         let tls_succeeded = summary.is_some_and(|summary| summary.tls_succeeded);
-        let fallback_probes: &[ProbeKind] = if refine_https {
-            &[ProbeKind::Doh]
-        } else if tls_succeeded {
+        let preferred: &[ProbeKind] = if tls_succeeded {
             &ProbeKind::ADAPTIVE_TLS_FALLBACK
         } else {
             &ProbeKind::ADAPTIVE_FALLBACK
         };
-        for &probe in fallback_probes {
-            if remaining == 0 {
-                break;
-            }
-            let attempt = ProbeAttempt {
+        let next = refine_https
+            .then_some(ProbeKind::Doh)
+            .into_iter()
+            .chain(preferred.iter().copied())
+            .chain(ProbeKind::ALL)
+            .map(|probe| ProbeAttempt {
                 ip: ip.clone(),
                 port,
                 probe,
-            };
-            if completed.contains(&attempt) {
-                continue;
-            }
+            })
+            .find(|attempt| !completed.contains(attempt));
+        if let Some(attempt) = next {
             attempts.push(attempt);
-            remaining -= 1;
         }
     }
     attempts
@@ -572,6 +628,7 @@ fn primary_probe(port: u16) -> ProbeKind {
         502 => ProbeKind::Modbus,
         44818 => ProbeKind::Enip,
         102 => ProbeKind::S7,
+        111 => ProbeKind::Rpcbind,
         4840 => ProbeKind::Opcua,
         53 => ProbeKind::Dns,
         5900..=5909 => ProbeKind::Vnc,
@@ -590,6 +647,7 @@ fn primary_probe(port: u16) -> ProbeKind {
         990 => ProbeKind::Ftps,
         993 => ProbeKind::Imaps,
         995 => ProbeKind::Pop3s,
+        1433 => ProbeKind::Mssql,
         1883 => ProbeKind::Mqtt,
         8883 => ProbeKind::Mqtts,
         3306 => ProbeKind::Mysql,
@@ -598,6 +656,7 @@ fn primary_probe(port: u16) -> ProbeKind {
         6379 => ProbeKind::Redis,
         11211 => ProbeKind::Memcached,
         27017 => ProbeKind::Mongodb,
+        9300 => ProbeKind::ElasticsearchTransport,
         _ => ProbeKind::Banner,
     }
 }
@@ -612,7 +671,7 @@ fn port_probes(port: u16, budget: usize) -> Vec<ProbeKind> {
     probes
 }
 
-fn confident_endpoints(
+pub(super) fn confident_endpoints(
     evidence: &[ProbeEvidence],
     config: &ServiceDetectionConfig,
 ) -> HashSet<(String, u16)> {
@@ -628,9 +687,7 @@ fn confident_endpoints(
         .filter_map(|(endpoint, evidence)| {
             let candidates = candidates_for(&evidence, config.strategy);
             let selected = select_candidate(&candidates, config.confidence_threshold)?;
-            if selected.service == ProbeKind::Tls.name()
-                && primary_probe(endpoint.1) != ProbeKind::Tls
-            {
+            if selected.service == ProbeKind::Tls.name() {
                 None
             } else {
                 Some(endpoint)
@@ -966,10 +1023,17 @@ mod tests {
         let initial = initial_attempts(&[port(9000)], &config);
         assert_eq!(initial.len(), 4);
         let fallback = fallback_attempts(&[port(9000)], &initial, &[], &config);
-        assert_eq!(fallback.len(), 3);
+        assert_eq!(fallback.len(), 1);
         assert!(fallback.iter().all(|attempt| !initial.contains(attempt)));
         assert_eq!(fallback[0].probe, ProbeKind::Redis);
-        assert_eq!(fallback[1].probe, ProbeKind::Mysql);
+        let mut attempted = initial;
+        for expected in [ProbeKind::Redis, ProbeKind::Mysql, ProbeKind::Postgres] {
+            let next = fallback_attempts(&[port(9000)], &attempted, &[], &config);
+            assert_eq!(next.len(), 1);
+            assert_eq!(next[0].probe, expected);
+            attempted.extend(next);
+        }
+        assert!(fallback_attempts(&[port(9000)], &attempted, &[], &config).is_empty());
     }
 
     #[test]
@@ -988,23 +1052,27 @@ mod tests {
     }
 
     #[test]
-    fn automatic_fallback_includes_industrial_protocols_without_selection() {
-        let config = ServiceDetectionConfig {
-            max_probes_per_endpoint: 32,
-            ..Default::default()
-        };
-        let ports = [port(19000)];
-        let initial = initial_attempts(&ports, &config);
-        let fallback = fallback_attempts(&ports, &initial, &[], &config);
-        for probe in [
-            ProbeKind::Modbus,
-            ProbeKind::Enip,
-            ProbeKind::S7,
-            ProbeKind::Opcua,
-        ] {
-            assert!(fallback.iter().any(|a| a.probe == probe));
+    fn adaptive_detection_can_try_every_protocol_once_on_a_custom_port() {
+        let config = ServiceDetectionConfig::default();
+        let endpoints = [port(11433)];
+        let mut attempted = initial_attempts(&endpoints, &config);
+        loop {
+            let next = fallback_attempts(&endpoints, &attempted, &[], &config);
+            if next.is_empty() {
+                break;
+            }
+            assert_eq!(next.len(), 1);
+            assert!(!attempted.contains(&next[0]));
+            attempted.extend(next);
         }
-        assert!(initial.len() + fallback.len() <= config.max_probes_per_endpoint);
+        assert_eq!(attempted.len(), config.max_probes_per_endpoint);
+        assert_eq!(
+            attempted
+                .into_iter()
+                .map(|item| item.probe)
+                .collect::<HashSet<_>>(),
+            HashSet::from(ProbeKind::ALL)
+        );
     }
 
     #[test]
@@ -1445,15 +1513,17 @@ mod tests {
         let ports = [port(10465)];
         let initial = initial_attempts(&ports, &config);
         let evidence = [evidence("tls", 10465, "success", None)];
-        let fallback = fallback_attempts(&ports, &initial, &evidence, &config);
-        assert_eq!(fallback.len(), 3);
-        assert_eq!(fallback[0].probe, ProbeKind::Mqtts);
-        assert_eq!(fallback[1].probe, ProbeKind::Smtps);
-        assert_eq!(fallback[2].probe, ProbeKind::Imaps);
+        let mut attempted = initial;
+        for expected in [ProbeKind::Mqtts, ProbeKind::Smtps, ProbeKind::Imaps] {
+            let next = fallback_attempts(&ports, &attempted, &evidence, &config);
+            assert_eq!(next.len(), 1);
+            assert_eq!(next[0].probe, expected);
+            attempted.extend(next);
+        }
     }
 
     #[test]
-    fn tls_on_known_generic_tls_port_is_a_terminal_result() {
+    fn tls_on_known_generic_tls_port_keeps_application_fallback() {
         let config = ServiceDetectionConfig {
             strategy: ServiceDetectionStrategy::Adaptive,
             ..ServiceDetectionConfig::default()
@@ -1461,7 +1531,9 @@ mod tests {
         let ports = [port(636)];
         let initial = initial_attempts(&ports, &config);
         let evidence = [evidence("tls", 636, "success", None)];
-        assert!(fallback_attempts(&ports, &initial, &evidence, &config).is_empty());
+        let next = fallback_attempts(&ports, &initial, &evidence, &config);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].probe, ProbeKind::Mqtts);
     }
 
     #[test]
