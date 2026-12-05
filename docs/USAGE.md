@@ -12,7 +12,7 @@
 
 ## UDP 扩展状态
 
-在控制台选择「UDP 服务识别」并填写目标端口。默认识别 DNS、EtherNet/IP 和经典 BACnet/IP（仅 IPv4 单播）。如需识别 NTP 或 STUN，请勾选协议并填写常用端口 `123` 或 `3478`。详见 [UDP 探测](UDP_DETECTION.md)。
+在控制台选择「UDP 服务识别」并填写目标端口。默认识别 DNS、EtherNet/IP 和经典 BACnet/IP（仅 IPv4 单播）。如需识别 NTP 或 STUN，请勾选协议并填写常用端口 `123` 或 `3478`。节点按任务中的协议顺序探测，每个 IP 与 UDP 端口只记录首个确认的服务。详见 [UDP 探测](UDP_DETECTION.md)。
 
 ## 服务识别
 

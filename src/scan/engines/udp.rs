@@ -265,7 +265,7 @@ pub(crate) async fn run(
                 );
                 part.push(ScanObservation::Service(ServiceObservation{ip:port.ip.clone(),port:port.port,protocol:"udp".into(),service:Some(name.into()),banner:None,source:"native_udp".into(),data:Some(json!({"schema_version":2,"confidence":100,"selected_probe":service,"evidence":[{"role":"application_handshake","module":service,"result":result["result"],"truncated":result["truncated"]}]})),observed_at:chrono::Utc::now().timestamp_millis()}));
             }
-            // Per-target protocols remain serial; both global and per-IP maximum rate apply.
+            // Keep the pause even when the next probe will target a different endpoint.
             let rate = config.server_rate_limit.clamp(1, 5);
             let end = (Instant::now() + Duration::from_secs_f64(1.0 / rate as f64)).min(deadline);
             while Instant::now() < end {
@@ -274,6 +274,9 @@ pub(crate) async fn run(
                 }
                 sleep(Duration::from_millis(20).min(end.saturating_duration_since(Instant::now())))
                     .await;
+            }
+            if !part.is_empty() {
+                break;
             }
         }
         if let Some(j) = journal.as_mut() {
@@ -421,6 +424,78 @@ mod tests {
             assert_eq!(data["evidence"][0]["module"], service);
             assert!(!data.to_string().contains("192.0.2.1"));
         }
+    }
+
+    #[tokio::test]
+    async fn inventory_stops_at_first_match_and_continues_to_next_endpoint() {
+        let dns = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let ntp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dns_port = dns.local_addr().unwrap().port();
+        let ntp_port = ntp.local_addr().unwrap().port();
+        let target = TargetParams {
+            ip: "127.0.0.1".into(),
+            port: format!("{dns_port},{ntp_port}"),
+            rate: 5,
+            address_family: "ipv4".into(),
+        };
+        let mut ports = targets(&target).unwrap();
+        ports.sort_by_key(|port| port.port != dns_port);
+        let config = ServiceDetectionConfig {
+            required_services: vec!["dns_udp".into(), "ntp".into(), "stun".into()],
+            server_rate_limit: 5,
+            target_timeout_seconds: 1,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let (outcome, dns_replied, ntp_first_request) =
+            tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(
+                    run(&config, &ports, &cancel, None),
+                    async {
+                        let mut request = [0; 64];
+                        let (length, from) = dns.recv_from(&mut request).await.unwrap();
+                        assert_eq!(length, 17);
+                        request[2] = 0x80;
+                        request[3] = 5;
+                        let replied = Instant::now();
+                        dns.send_to(&request[..length], from).await.unwrap();
+                        replied
+                    },
+                    async {
+                        let mut request = [0; 64];
+                        let (length, _) = ntp.recv_from(&mut request).await.unwrap();
+                        assert_eq!(length, 17);
+                        let first_request = Instant::now();
+                        let (length, from) = ntp.recv_from(&mut request).await.unwrap();
+                        assert_eq!(length, 48);
+                        let mut response = [0; 48];
+                        response[0] = 0x24;
+                        response[1] = 2;
+                        response[24..32].copy_from_slice(&request[40..48]);
+                        ntp.send_to(&response, from).await.unwrap();
+                        first_request
+                    },
+                )
+            })
+            .await
+            .expect("UDP inventory exceeded the test deadline");
+        let EngineOutcome::Completed(observations) = outcome.unwrap() else {
+            panic!("UDP inventory did not complete");
+        };
+        let observed: Vec<_> = observations
+            .iter()
+            .map(|observation| (observation.port, observation.service.as_deref()))
+            .collect();
+        assert_eq!(observed, [(dns_port, Some("dns")), (ntp_port, Some("ntp"))]);
+        let mut unexpected = [0; 64];
+        for socket in [&dns, &ntp] {
+            assert_eq!(
+                socket.try_recv_from(&mut unexpected).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock,
+                "a matched endpoint received another probe"
+            );
+        }
+        assert!(ntp_first_request.duration_since(dns_replied) >= Duration::from_millis(200));
     }
 
     #[tokio::test(start_paused = true)]

@@ -6,7 +6,9 @@
 
 plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP 和 STUN。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
 
-UDP 任务默认选择 DNS、EtherNet/IP 和 BACnet/IP（仅 IPv4）。在控制台勾选 NTP 或 STUN，或通过 API 在 `required_services` 中明确传入 `ntp` 或 `stun`，再填写待识别的 UDP 端口。NTP 常用 `123`，STUN 常用 `3478`，也可填写自定义端口。每个所选协议会尝试每个指定端口。已有 `udp_passive` 历史记录仍可查看。
+UDP 任务默认选择 DNS、EtherNet/IP 和 BACnet/IP（仅 IPv4）。在控制台勾选 NTP 或 STUN，或通过 API 在 `required_services` 中明确传入 `ntp` 或 `stun`，再填写待识别的 UDP 端口。NTP 常用 `123`，STUN 常用 `3478`，也可填写自定义端口。已有 `udp_passive` 历史记录仍可查看。
+
+扫描节点在每个 IP 与 UDP 端口上按任务中的协议顺序探测。首次收到有效且匹配的响应后记录该服务，跳过该端点的剩余协议，然后处理下一端点。当前协议未确认时继续尝试下一个适用协议。控制台按列表显示顺序提交已选协议，API 可通过 `required_services` 的顺序指定探测优先级。
 
 先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按节点上报的协议能力和探测预算分配任务，旧节点可以继续领取默认的 UDP 任务。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
 

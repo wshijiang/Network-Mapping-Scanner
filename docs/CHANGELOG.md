@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **UDP 首次确认后停止探测** 按任务协议顺序逐个尝试。每个 IP 与 UDP 端口确认首个服务后，跳过该端点的其余协议并继续处理下一端点。[使用说明](UDP_DETECTION.md#当前任务与库-api)
+
 - **LDAP 与 AMQP 服务盘点** 支持显式选择 LDAP、LDAPS、AMQP 0-9-1 和 AMQPS。记录应用层确认，隐式 TLS 校验证书和服务名。[使用说明](USAGE.md#ldapldaps-与-amqpamqps)
 
 - **NTP 与 STUN 服务识别** UDP 服务识别任务支持显式选择 NTP 和 STUN，沿用单播、限速、累计期限和结果检查点。已有 UDP 默认协议集保持原值。[使用说明](UDP_DETECTION.md#当前任务与库-api)
