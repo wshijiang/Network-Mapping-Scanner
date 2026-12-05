@@ -299,6 +299,14 @@ struct Candidate {
     reason: &'static str,
 }
 
+fn tcp_probe_allowed(config: &ServiceDetectionConfig, probe: ProbeKind) -> bool {
+    config.allowed_tcp_services.is_empty()
+        || config
+            .allowed_tcp_services
+            .iter()
+            .any(|name| name == probe.name())
+}
+
 pub(crate) fn initial_attempts(
     open_ports: &[PortObservation],
     config: &ServiceDetectionConfig,
@@ -306,19 +314,23 @@ pub(crate) fn initial_attempts(
     let endpoints = unique_tcp_endpoints(open_ports);
     let mut attempts = Vec::new();
     for (ip, port) in endpoints {
-        let probes = if !config.required_services.is_empty() {
+        let allowed = |probe: &ProbeKind| tcp_probe_allowed(config, *probe);
+        let probes: Vec<_> = if !config.required_services.is_empty() {
             config
                 .required_services
                 .iter()
-                .filter_map(|s| ProbeKind::from_name(s))
+                .filter_map(|name| ProbeKind::from_name(name))
                 .collect()
         } else {
+            let budget = config.max_probes_per_endpoint;
             match config.strategy {
-                ServiceDetectionStrategy::Standard => {
-                    port_probes(port, config.max_probes_per_endpoint)
-                }
+                ServiceDetectionStrategy::Standard => port_probes(port, usize::MAX)
+                    .into_iter()
+                    .filter(allowed)
+                    .take(budget)
+                    .collect(),
                 ServiceDetectionStrategy::Adaptive => {
-                    let mut probes = port_probes(port, config.max_probes_per_endpoint);
+                    let mut probes = port_probes(port, usize::MAX);
                     if let Some(probe) = match port {
                         389 => Some(ProbeKind::Ldap),
                         636 => Some(ProbeKind::Ldaps),
@@ -336,10 +348,18 @@ pub(crate) fn initial_attempts(
                     ] {
                         push_unique(&mut probes, probe);
                     }
-                    probes.truncate(config.max_probes_per_endpoint);
+                    probes.retain(allowed);
+                    if probes.is_empty() && !config.allowed_tcp_services.is_empty() {
+                        if let Some(probe) = ProbeKind::ALL.into_iter().find(allowed) {
+                            probes.push(probe);
+                        }
+                    }
+                    probes.truncate(budget);
                     probes
                 }
-                ServiceDetectionStrategy::Exhaustive => ProbeKind::ALL.to_vec(),
+                ServiceDetectionStrategy::Exhaustive => {
+                    ProbeKind::ALL.into_iter().filter(allowed).collect()
+                }
             }
         };
         attempts.extend(probes.into_iter().map(|probe| ProbeAttempt {
@@ -405,6 +425,7 @@ pub(crate) fn fallback_attempts(
         // HTTPS is also DoH's transport. Refine it before treating the endpoint
         // as terminal, including HTTPS discovered on a nonstandard port.
         let refine_https = summary.is_some_and(|summary| summary.https_succeeded)
+            && tcp_probe_allowed(config, ProbeKind::Doh)
             && !completed.contains(&ProbeAttempt {
                 ip: ip.clone(),
                 port,
@@ -429,6 +450,7 @@ pub(crate) fn fallback_attempts(
             .into_iter()
             .chain(preferred.iter().copied())
             .chain(ProbeKind::ALL)
+            .filter(|probe| tcp_probe_allowed(config, *probe))
             .map(|probe| ProbeAttempt {
                 ip: ip.clone(),
                 port,
@@ -852,6 +874,20 @@ mod tests {
                 "result": {"banner": banner},
             }),
         }
+    }
+
+    #[test]
+    fn tcp_service_filter_keeps_adaptive_order_and_budget() {
+        let config = ServiceDetectionConfig {
+            allowed_tcp_services: vec!["https".into(), "http".into()],
+            max_probes_per_endpoint: 1,
+            ..Default::default()
+        };
+        let attempts = initial_attempts(&[port(443), port(9999)], &config);
+        assert_eq!(
+            attempts.iter().map(|item| item.probe).collect::<Vec<_>>(),
+            [ProbeKind::Https, ProbeKind::Http]
+        );
     }
 
     #[test]

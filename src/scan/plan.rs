@@ -4,6 +4,7 @@ use crate::error::ScannerError;
 use crate::types::{DnsConfig, NucleiConfig, ServiceDetectionConfig};
 
 pub(crate) const SCAN_PLAN_VERSION: u16 = 1;
+const TRANSPORT_PLAN_VERSION: u16 = 3;
 const LEGACY_TCP_SERVICES: [&str; 10] = [
     "dns", "vnc", "dot", "doh", "modbus", "enip", "s7", "opcua", "mqtt", "mqtts",
 ];
@@ -39,6 +40,10 @@ pub(crate) struct ScanPlan {
     pub(crate) service_probe_options: crate::types::ServiceProbeOptions,
     #[serde(default)]
     pub(crate) required_services: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tcp_services: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) udp_inventory: Option<UdpInventory>,
     /// Task-level web content enrichment override (currently the on/off switch).
     /// Absent on older servers and older plans: the runtime configuration decides.
     #[serde(default)]
@@ -46,6 +51,17 @@ pub(crate) struct ScanPlan {
     pub(crate) version: u16,
     pub(crate) profile: String,
     pub(crate) stages: Vec<ScanStageSpec>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub(crate) struct UdpInventory {
+    pub(crate) ports: String,
+    #[serde(default = "skip_open_tcp")]
+    pub(crate) skip_open_tcp: bool,
+}
+
+fn skip_open_tcp() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -113,7 +129,7 @@ impl ScanCapabilities {
             stages.push("vulnerability_detection");
         }
         Self {
-            plan_versions: vec![SCAN_PLAN_VERSION, 2],
+            plan_versions: vec![SCAN_PLAN_VERSION, 2, TRANSPORT_PLAN_VERSION],
             profiles,
             stages,
             explicit_dns_resolvers: dns.enabled,
@@ -158,6 +174,8 @@ impl ScanPlan {
         Self {
             service_probe_options: Default::default(),
             required_services: Vec::new(),
+            tcp_services: Vec::new(),
+            udp_inventory: None,
             web_content: None,
             version: SCAN_PLAN_VERSION,
             profile: "legacy".into(),
@@ -169,6 +187,59 @@ impl ScanPlan {
         self.service_probe_options
             .validate()
             .map_err(ScannerError::Scan)?;
+        if self.version == TRANSPORT_PLAN_VERSION {
+            let valid_stages = matches!(
+                self.stages.as_slice(),
+                [
+                    ScanStageSpec {
+                        kind: ScanStageKind::PortDiscovery,
+                        required: true
+                    },
+                    ScanStageSpec {
+                        kind: ScanStageKind::ServiceDetection,
+                        required: true
+                    },
+                ]
+            );
+            if self.profile != "service_inventory"
+                || !valid_stages
+                || (self.udp_inventory.is_none() && self.tcp_services.is_empty())
+                || self
+                    .tcp_services
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != self.tcp_services.len()
+                || self
+                    .tcp_services
+                    .iter()
+                    .any(|name| !ProbeKind::ALL.iter().any(|probe| probe.name() == name))
+                || self
+                    .required_services
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != self.required_services.len()
+                || self
+                    .required_services
+                    .iter()
+                    .any(|name| !INVENTORY_SERVICES.contains(&name.as_str()))
+                || (self.udp_inventory.is_some() == self.required_services.is_empty())
+            {
+                return Err(ScannerError::Scan(
+                    "invalid transport inventory plan".into(),
+                ));
+            }
+            if let Some(udp) = &self.udp_inventory {
+                explicit_inventory_ports(&udp.ports)?;
+            }
+            return Ok(());
+        }
+        if self.udp_inventory.is_some() || !self.tcp_services.is_empty() {
+            return Err(ScannerError::Scan(
+                "transport inventory requires plan version 3".into(),
+            ));
+        }
         if self.profile == "udp_inventory" {
             let udp_tls = self
                 .required_services
@@ -379,6 +450,29 @@ mod tests {
     }
 
     #[test]
+    fn mixed_inventory_requires_version_three_and_defaults_to_skipping_open_tcp() {
+        let mut plan: ScanPlan = serde_json::from_value(serde_json::json!({
+            "version": 3,
+            "profile": "service_inventory",
+            "tcp_services": ["ssh"],
+            "required_services": ["dns_udp"],
+            "udp_inventory": {"ports": "53"},
+            "stages": [
+                {"type": "port_discovery", "required": true},
+                {"type": "service_detection", "required": true}
+            ]
+        }))
+        .unwrap();
+        assert!(plan.validate().is_ok());
+        assert!(plan.udp_inventory.as_ref().unwrap().skip_open_tcp);
+        plan.version = 1;
+        assert!(plan.validate().is_err());
+        plan.version = 3;
+        plan.required_services.clear();
+        assert!(plan.validate().is_err());
+    }
+
+    #[test]
     fn validates_opted_in_udp_inventory_protocols() {
         let mut plan: ScanPlan = serde_json::from_value(serde_json::json!({
             "version": 2,
@@ -415,6 +509,8 @@ mod tests {
     #[test]
     fn rejects_out_of_order_or_future_plans() {
         let mut plan = ScanPlan {
+            tcp_services: Vec::new(),
+            udp_inventory: None,
             service_probe_options: Default::default(),
             required_services: Vec::new(),
             web_content: None,

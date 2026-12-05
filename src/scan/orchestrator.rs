@@ -83,7 +83,12 @@ pub(crate) async fn run_scan(
         }
     }
     let mut service_detection = config.service_detection.clone();
-    service_detection.required_services = plan.required_services.clone();
+    service_detection.required_services = if plan.udp_inventory.is_some() {
+        Vec::new()
+    } else {
+        plan.required_services.clone()
+    };
+    service_detection.allowed_tcp_services = plan.tcp_services.clone();
     service_detection.probe_options = plan.service_probe_options.clone();
     apply_web_content_override(&mut service_detection, plan);
     if explicit_tcp_inventory {
@@ -93,6 +98,17 @@ pub(crate) async fn run_scan(
         service_detection: &service_detection,
         ..config
     };
+    let udp_targets = plan
+        .udp_inventory
+        .as_ref()
+        .map(|udp| {
+            let target = TargetParams {
+                port: udp.ports.clone(),
+                ..target.clone()
+            };
+            super::engines::udp::targets(&target).map(|ports| (udp, target, ports))
+        })
+        .transpose()?;
     let mut ports = if plan.profile == "udp_inventory" {
         super::engines::udp::targets(target)?
     } else {
@@ -276,6 +292,38 @@ pub(crate) async fn run_scan(
             j.save(stage_index + 1, 0, 0, Some(&part))?;
         }
     }
+    if let Some((udp, udp_target, mut udp_ports)) = udp_targets
+        && resumed_stage <= plan.stages.len()
+    {
+        if udp.skip_open_tcp {
+            skip_udp_on_open_tcp(&ports, &mut udp_ports);
+        }
+        let mut udp_service = service_detection.clone();
+        udp_service.required_services = plan.required_services.clone();
+        udp_service.allowed_tcp_services.clear();
+        let mut udp_config = ScanRuntimeConfig {
+            service_detection: &udp_service,
+            ..config
+        };
+        if !udp_ports.is_empty() {
+            match run_services(&mut udp_config, &udp_ports, &udp_target, cancel_requested).await? {
+                zgrab2::EngineOutcome::Completed(result) => services.extend(result),
+                zgrab2::EngineOutcome::Partial(_, reason) => {
+                    return Err(ScannerError::Scan(reason));
+                }
+                zgrab2::EngineOutcome::Cancelled => return Ok(ScanOutcome::Cancelled),
+            }
+        }
+        if let Some(journal) = udp_config.journal.as_mut() {
+            let observations = services
+                .iter()
+                .filter(|item| item.protocol == "udp")
+                .cloned()
+                .map(ScanObservation::Service)
+                .collect::<Vec<_>>();
+            journal.save(plan.stages.len() + 1, 0, 0, Some(&observations))?;
+        }
+    }
     let mut observations = Vec::with_capacity(
         ports.len() + services.len() + dns_observations.len() + vulnerabilities.len(),
     );
@@ -297,6 +345,24 @@ pub(crate) async fn run_scan(
     let mut identities = std::collections::HashSet::new();
     observations.retain(|o| identities.insert(o.identity()));
     Ok(ScanOutcome::Completed(observations, dns_observations))
+}
+
+fn skip_udp_on_open_tcp(
+    tcp_ports: &[super::PortObservation],
+    udp_ports: &mut Vec<super::PortObservation>,
+) {
+    fn endpoint(port: &super::PortObservation) -> Option<(std::net::IpAddr, u16)> {
+        port.ip
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|ip| (ip.to_canonical(), port.port))
+    }
+    let open_tcp: std::collections::HashSet<_> = tcp_ports
+        .iter()
+        .filter(|port| port.protocol == "tcp" && port.state == "open")
+        .filter_map(endpoint)
+        .collect();
+    udp_ports.retain(|port| !endpoint(port).is_some_and(|item| open_tcp.contains(&item)));
 }
 
 async fn module_stage(
@@ -731,6 +797,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn udp_skip_matches_only_open_tcp_on_the_same_ip_and_port() {
+        let observation =
+            |ip: &str, port, protocol: &str, state: &str| super::super::PortObservation {
+                ip: ip.into(),
+                port,
+                protocol: protocol.into(),
+                state: state.into(),
+                source: "fixture".into(),
+                observed_at: 0,
+            };
+        let tcp = [
+            observation("::ffff:192.0.2.1", 53, "tcp", "open"),
+            observation("192.0.2.1", 443, "tcp", "closed"),
+            observation("192.0.2.1", 123, "udp", "open"),
+        ];
+        let mut udp = vec![
+            observation("192.0.2.1", 53, "udp", "unknown"),
+            observation("192.0.2.2", 53, "udp", "unknown"),
+            observation("192.0.2.1", 443, "udp", "unknown"),
+            observation("192.0.2.1", 123, "udp", "unknown"),
+        ];
+        super::skip_udp_on_open_tcp(&tcp, &mut udp);
+        let remaining: Vec<_> = udp
+            .iter()
+            .map(|port| (port.ip.as_str(), port.port))
+            .collect();
+        assert_eq!(
+            remaining,
+            [("192.0.2.2", 53), ("192.0.2.1", 443), ("192.0.2.1", 123)]
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn recovery_reuses_ports_and_completed_service_blocks() {
@@ -885,6 +984,8 @@ done
             ..ServiceDetectionConfig::default()
         };
         let plan = ScanPlan {
+            tcp_services: Vec::new(),
+            udp_inventory: None,
             service_probe_options: Default::default(),
             required_services: Vec::new(),
             web_content: None,
@@ -941,6 +1042,8 @@ done
             address_family: "ipv4".into(),
         };
         let plan = ScanPlan {
+            tcp_services: Vec::new(),
+            udp_inventory: None,
             service_probe_options: Default::default(),
             required_services: Vec::new(),
             web_content: None,
@@ -1012,6 +1115,8 @@ done
         let journal =
             crate::journal::ScanJournal::open(&store, "origin", "quality-task".into()).unwrap();
         let plan = ScanPlan {
+            tcp_services: Vec::new(),
+            udp_inventory: None,
             service_probe_options: Default::default(),
             required_services: Vec::new(),
             web_content: None,

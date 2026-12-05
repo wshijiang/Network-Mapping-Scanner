@@ -444,6 +444,8 @@ pub(crate) struct ServiceDetectionConfig {
     pub(crate) probe_options: ServiceProbeOptions,
     /// Task-derived native probes, serialized to the versioned worker.
     pub(crate) required_services: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) allowed_tcp_services: Vec<String>,
     #[serde(default = "default_batch_endpoints")]
     pub(crate) batch_endpoints: usize,
     #[serde(default = "default_idle_timeout")]
@@ -599,6 +601,7 @@ impl Default for ServiceDetectionConfig {
         Self {
             probe_options: Default::default(),
             required_services: Vec::new(),
+            allowed_tcp_services: Vec::new(),
             batch_endpoints: default_batch_endpoints(),
             idle_timeout_seconds: default_idle_timeout(),
             max_runtime_seconds: default_service_runtime(),
