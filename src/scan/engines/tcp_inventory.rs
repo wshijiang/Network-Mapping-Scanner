@@ -20,11 +20,13 @@ pub(super) async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     match probe {
         ProbeKind::Ldap | ProbeKind::Ldaps => ldap(stream, limit).await,
         ProbeKind::Amqp | ProbeKind::Amqps => amqp(stream, limit).await,
+        ProbeKind::Mssql => tds(stream, limit).await,
+        ProbeKind::Rpcbind => rpcbind(stream, limit).await,
         _ => Err(invalid()),
     }
 }
 
-fn ber_value<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+pub(super) fn ber_value<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
     let [actual, length, tail @ ..] = *input else {
         return None;
     };
@@ -156,9 +158,168 @@ async fn amqp<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(json!({"confirmation":"connection_start","protocol_version":"0-9-1"}))
 }
 
+async fn tds<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, limit: usize) -> io::Result<Value> {
+    // Ask for PRELOGIN negotiation only. The options contain no host or login identifiers.
+    let prelogin = [
+        0x12, 1, 0, 26, 0, 0, 1, 0, // TDS header
+        0, 0, 11, 0, 6, // VERSION
+        1, 0, 17, 0, 1, 0xff, // ENCRYPTION and option terminator
+        0, 0, 0, 0, 0, 0, 0, // option values
+    ];
+    stream.write_all(&prelogin).await?;
+    let mut payload = Vec::new();
+    for _ in 0..32 {
+        let mut header = [0; 8];
+        stream.read_exact(&mut header).await?;
+        let length = usize::from(u16::from_be_bytes([header[2], header[3]]));
+        if header[0] != 4 || header[1] > 1 || length <= header.len() || header[7] != 0 {
+            return Err(invalid());
+        }
+        let end = payload.len() + length - header.len();
+        if end > limit {
+            return Err(invalid());
+        }
+        let start = payload.len();
+        payload.resize(end, 0);
+        stream.read_exact(&mut payload[start..]).await?;
+        if header[1] == 1 {
+            return tds_prelogin(&payload).ok_or_else(invalid);
+        }
+    }
+    Err(invalid())
+}
+
+fn tds_prelogin(payload: &[u8]) -> Option<Value> {
+    let mut options = Vec::new();
+    let mut tail = payload;
+    while tail.first().copied()? != 0xff {
+        let [token, start_hi, start_lo, size_hi, size_lo, rest @ ..] = tail else {
+            return None;
+        };
+        let start = usize::from(u16::from_be_bytes([*start_hi, *start_lo]));
+        let end = start + usize::from(u16::from_be_bytes([*size_hi, *size_lo]));
+        if options.len() >= 32 || options.iter().any(|(other, _)| other == token) {
+            return None;
+        }
+        options.push((*token, start..end));
+        tail = rest;
+    }
+    let table_end = payload.len() - tail.len() + 1;
+    options.sort_unstable_by_key(|(_, range)| range.start);
+    let mut previous_end = table_end;
+    let mut version = false;
+    let mut encryption = None;
+    for (token, range) in options {
+        if range.start < previous_end {
+            return None;
+        }
+        previous_end = range.end;
+        let value = payload.get(range)?;
+        match (token, value) {
+            (0, [_, _, _, _, _, _]) => version = true,
+            (1, [mode @ 0..=3]) => encryption = Some(*mode),
+            (0 | 1, _) => return None,
+            _ => {}
+        }
+    }
+    if !version {
+        return None;
+    }
+    Some(json!({"confirmation":"tds_prelogin","encryption_mode":encryption?}))
+}
+
+async fn rpcbind<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    limit: usize,
+) -> io::Result<Value> {
+    let request = super::inventory_protocols::Request::rpcbind()?;
+    stream
+        .write_u32(0x8000_0000 | request.bytes.len() as u32)
+        .await?;
+    stream.write_all(&request.bytes).await?;
+
+    let mut reply = [0; 24];
+    if reply.len() > limit {
+        return Err(invalid());
+    }
+    let mut offset = 0;
+    loop {
+        let marker = stream.read_u32().await?;
+        let len = (marker & 0x7fff_ffff) as usize;
+        if len == 0 || len > reply.len() - offset {
+            return Err(invalid());
+        }
+        stream.read_exact(&mut reply[offset..offset + len]).await?;
+        offset += len;
+        if marker & 0x8000_0000 != 0 {
+            return request.identify(&reply[..offset]).ok_or_else(invalid);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn tds_confirms_prelogin_and_stops_before_login() {
+        let payload = [0, 0, 11, 0, 6, 1, 0, 17, 0, 1, 0xff, 15, 0, 0, 1, 0, 0, 3];
+        let mut overlap = payload;
+        overlap[7] = 16;
+        assert!(tds_prelogin(&overlap).is_none());
+        let mut duplicate = payload;
+        duplicate[5] = 0;
+        assert!(tds_prelogin(&duplicate).is_none());
+        assert!(tds_prelogin(&payload[..17]).is_none());
+
+        let (mut client, mut server) = tokio::io::duplex(128);
+        let peer = tokio::spawn(async move {
+            let mut request = [0; 26];
+            server.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request[..4], &[0x12, 1, 0, 26]);
+            server.write_all(&[4, 1, 0, 26, 0, 0, 1, 0]).await.unwrap();
+            server.write_all(&payload).await.unwrap();
+            assert_eq!(server.read(&mut request).await.unwrap(), 0);
+        });
+        let result = handshake(&mut client, ProbeKind::Mssql, 8192)
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            json!({"confirmation":"tds_prelogin","encryption_mode":3})
+        );
+        drop(client);
+        peer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tcp_rpcbind_checks_record_markers_and_xid() {
+        for (matching, over_limit) in [(true, false), (false, false), (true, true)] {
+            let (mut client, mut server) = tokio::io::duplex(128);
+            let peer = tokio::spawn(async move {
+                assert_eq!(server.read_u32().await.unwrap(), 0x8000_0028);
+                let mut request = [0; 40];
+                server.read_exact(&mut request).await.unwrap();
+                let mut response = [0; 24];
+                response[..4].copy_from_slice(&request[..4]);
+                response[7] = 1;
+                if !matching {
+                    response[0] ^= 1;
+                }
+                if over_limit {
+                    server.write_u32(0x8000_0019).await.unwrap();
+                    return;
+                }
+                server.write_u32(8).await.unwrap();
+                server.write_all(&response[..8]).await.unwrap();
+                server.write_u32(0x8000_0010).await.unwrap();
+                server.write_all(&response[8..]).await.unwrap();
+            });
+            let result = handshake(&mut client, ProbeKind::Rpcbind, 8192).await;
+            assert_eq!(result.is_ok(), matching && !over_limit);
+            peer.await.unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn ldap_requires_a_framed_result_for_the_same_message() {

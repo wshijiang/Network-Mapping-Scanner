@@ -1,5 +1,5 @@
 //! Explicit, bounded UDP service discovery. Silence is never an open/closed assertion.
-use super::{industrial, zgrab2::EngineOutcome};
+use super::{industrial, inventory_protocols, zgrab2::EngineOutcome};
 use crate::{
     error::ScannerError,
     scan::plan::explicit_inventory_ports,
@@ -17,7 +17,17 @@ use tokio::{
     time::{Duration, Instant, sleep, timeout_at},
 };
 
-pub(crate) const INVENTORY_SERVICES: [&str; 5] = ["dns_udp", "enip_udp", "bacnet", "ntp", "stun"];
+pub(crate) const INVENTORY_SERVICES: [&str; 9] = [
+    "dns_udp",
+    "enip_udp",
+    "bacnet",
+    "ntp",
+    "stun",
+    "snmp",
+    "coap",
+    "rpcbind_udp",
+    "sql_browser",
+];
 
 fn invalid(message: &str) -> ScannerError {
     ScannerError::Scan(message.into())
@@ -136,14 +146,16 @@ async fn probe(
     }
     .map(Request::new)
     .transpose()?;
+    let inventory_request = inventory_protocols::Request::for_udp(service)?;
     let enip_request;
-    let payload: &[u8] = match (&request, service) {
-        (Some(request), _) => &request.bytes,
-        (_, "enip_udp") => {
+    let payload: &[u8] = match (&request, &inventory_request, service) {
+        (Some(request), _, _) => &request.bytes,
+        (_, Some(request), _) => &request.bytes,
+        (_, _, "enip_udp") => {
             enip_request = industrial::enip_request()?;
             &enip_request
         }
-        (_, "bacnet") => &[0x81, 0x0a, 0, 8, 1, 0, 0x10, 8],
+        (_, _, "bacnet") => &[0x81, 0x0a, 0, 8, 1, 0, 0x10, 8],
         _ => return Ok(None),
     };
     socket.send(payload).await?;
@@ -158,10 +170,11 @@ async fn probe(
             continue;
         }
         let response = &bytes[..n];
-        let result = match (&request, service) {
-            (Some(request), _) => request.identify(response),
-            (_, "enip_udp") => industrial::enip_response(payload, response),
-            (_, "bacnet") => bacnet_response(response),
+        let result = match (&request, &inventory_request, service) {
+            (Some(request), _, _) => request.identify(response),
+            (_, Some(request), _) => request.identify(response),
+            (_, _, "enip_udp") => industrial::enip_response(payload, response),
+            (_, _, "bacnet") => bacnet_response(response),
             _ => None,
         };
         if result.is_some() {
@@ -257,6 +270,7 @@ pub(crate) async fn run(
                 let name = match service.as_str() {
                     "dns_udp" => "dns",
                     "enip_udp" => "enip",
+                    "rpcbind_udp" => "rpcbind",
                     name => name,
                 };
                 let result = super::zgrab2::bounded_detail(
@@ -424,6 +438,49 @@ mod tests {
             assert_eq!(data["evidence"][0]["module"], service);
             assert!(!data.to_string().contains("192.0.2.1"));
         }
+    }
+
+    #[tokio::test]
+    async fn udp_rpcbind_is_a_udp_service_at_the_selected_endpoint() {
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = peer.local_addr().unwrap();
+        let ports = targets(&TargetParams {
+            ip: address.ip().to_string(),
+            port: address.port().to_string(),
+            rate: 5,
+            address_family: "ipv4".into(),
+        })
+        .unwrap();
+        let config = ServiceDetectionConfig {
+            required_services: vec!["rpcbind_udp".into()],
+            target_timeout_seconds: 1,
+            ..Default::default()
+        };
+        let fixture = async {
+            let mut request = [0; 64];
+            let (len, from) = peer.recv_from(&mut request).await.unwrap();
+            assert_eq!(len, 40);
+            let mut reply = [0; 24];
+            reply[..4].copy_from_slice(&request[..4]);
+            reply[7] = 1;
+            peer.send_to(&reply, from).await.unwrap();
+        };
+        let cancel = AtomicBool::new(false);
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(run(&config, &ports, &cancel, None), fixture)
+        })
+        .await
+        .unwrap();
+        let EngineOutcome::Completed(observations) = result.unwrap() else {
+            panic!("UDP inventory did not complete");
+        };
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].service.as_deref(), Some("rpcbind"));
+        assert_eq!(observations[0].protocol, "udp");
+        assert_eq!(
+            observations[0].data.as_ref().unwrap()["selected_probe"],
+            "rpcbind_udp"
+        );
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@
 
 ## UDP 扩展状态
 
-在控制台选择「UDP 服务识别」并填写目标端口。默认识别 DNS、EtherNet/IP 和经典 BACnet/IP（仅 IPv4 单播）。如需识别 NTP 或 STUN，请勾选协议并填写常用端口 `123` 或 `3478`。节点按任务中的协议顺序探测，每个 IP 与 UDP 端口只记录首个确认的服务。详见 [UDP 探测](UDP_DETECTION.md)。
+在控制台选择「UDP 服务识别」并填写目标端口。默认识别 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4 单播）、SNMPv3、CoAP、RPCbind v4 和 SQL Browser。如需识别 NTP 或 STUN，请勾选协议并填写常用端口 `123` 或 `3478`。节点按任务中的协议顺序探测，每个 IP 与 UDP 端口只记录首个确认的服务。详见 [UDP 探测](UDP_DETECTION.md)。
 
 ## 服务识别
 
@@ -58,7 +58,7 @@ Modbus 改由 zgrab2 执行后会遵守其 blocklist；旧版原生 Modbus 不�
 
 TCP 默认省略或留空 `scan_plan.required_services`，使用常规自动识别策略。非空列表可指定探测范围。`service_probe_options` 可提供 TLS 服务名、DoH 单一路径、额外公开 CA、Modbus Unit ID、S7 TSAP 和 MQTT 版本。TLS 默认验证证书并固定连接目标 IP。非标准端口的覆盖取决于探测预算和超时。HTTPS 成功后会在剩余预算内细分 DoH，合法 RFB 问候也可直接确认非标准端口的 VNC。
 
-UDP 使用 plan v2 的 `udp_inventory`，支持 DNS、EtherNet/IP、经典 BACnet/IP 单播以及显式选用的 NTP、STUN，无需 masscan 命中。无有效响应不判定开放或关闭。当前每任务仅一种传输，不支持 UDP 域名后续任务。旧版本的 `udp_passive` 被动接收模式已移除，节点不再声明 `opcua_pubsub` / `enip_io` 协议能力。
+UDP 使用 plan v2 的 `udp_inventory`，无需 masscan 命中。无有效响应不判定开放或关闭。当前每任务仅一种传输，不支持 UDP 域名后续任务。旧版本的 `udp_passive` 被动接收模式已移除，节点不再声明 `opcua_pubsub` / `enip_io` 协议能力。[UDP 协议范围](UDP_DETECTION.md#协议范围)
 
 节点声明协议能力及 `max_service_probes`；所选协议数不得超过节点预算。原生引擎共用累计期限、取消、限速及 ACK 检查点；UDP 限制最多 256 个地址、最多 32 个明确端口。
 
@@ -69,6 +69,10 @@ UDP 使用 plan v2 的 `udp_inventory`，支持 DNS、EtherNet/IP、经典 BACne
 在控制台「服务识别 → 指定 TCP 协议」勾选 LDAP、LDAPS、AMQP 或 AMQPS，再填写最多 32 个明确的 TCP 端口。常用端口依次为 `389`、`636`、`5672`、`5671`，也可指定自定义端口。所选协议只对任务发现的开放端点执行验证。通过 API 创建时使用 `service_inventory` 和非空的 `required_services`。
 
 LDAP 仅尝试匿名 Root DSE 查询并记录关联的结果码。AMQP 支持 0-9-1，在服务端返回 `Connection.Start` 后停止。LDAPS 和 AMQPS 在发送应用请求前验证证书和服务名，可通过高级参数设置 SNI 和额外公开 CA。显式盘点用现有的请求预算、限速、取消和检查点，不执行 JARM 额外采集。
+
+### TDS 与 RPCbind
+
+TCP 自动识别在 `1433` 和 `111` 优先尝试 TDS 和 RPCbind。默认 adaptive 模式也会在非标准端口进行预算内回退。若只需确认其中一个协议，可在「指定 TCP 协议」中选择，或通过 API 分别使用 `mssql`、`rpcbind`。TDS 只处理明文 PRELOGIN 协商并记录加密模式，在登录或建立 TLS 之前停止。RPCbind v4 以匹配的 NULL 应答确认，TCP 模式校验分片及记录边界。
 
 Elasticsearch REST 由 HTTP 技术栈规则识别。节点间 Transport 使用独立二进制协议，端口号和通用 TLS 证据不足以确认该协议。[REST 识别说明](https://github.com/wshijiang/network-mapping/blob/main/docs/WEB_DETECTION.md#elasticsearch-与-opensearch-rest)
 

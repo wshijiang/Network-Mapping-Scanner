@@ -11,6 +11,7 @@ mod tcp_inventory;
 pub(crate) mod encrypted_dns;
 
 pub(crate) mod industrial;
+mod inventory_protocols;
 
 mod modbus;
 

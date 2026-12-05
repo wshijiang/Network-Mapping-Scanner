@@ -384,7 +384,7 @@ mod tests {
         let mut plan: ScanPlan = serde_json::from_value(serde_json::json!({
             "version": 1,
             "profile": "service_inventory",
-            "required_services": ["ldap", "ldaps", "amqp", "amqps"],
+            "required_services": ["ldap", "ldaps", "amqp", "amqps", "mssql", "rpcbind"],
             "stages": [
                 {"type": "port_discovery", "required": true},
                 {"type": "service_detection", "required": true}

@@ -4,13 +4,13 @@
 
 ## 当前任务与库 API
 
-plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP 和 STUN。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
+plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP、STUN、SNMPv3、CoAP、RPCbind v4 和 SQL Browser。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
 
-UDP 任务默认选择 DNS、EtherNet/IP 和 BACnet/IP（仅 IPv4）。在控制台勾选 NTP 或 STUN，或通过 API 在 `required_services` 中明确传入 `ntp` 或 `stun`，再填写待识别的 UDP 端口。NTP 常用 `123`，STUN 常用 `3478`，也可填写自定义端口。已有 `udp_passive` 历史记录仍可查看。
+UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMPv3、CoAP、RPCbind v4 和 SQL Browser，填写常用或自定义 UDP 端口即可。NTP 和 STUN 仍可显式选择。要缩小探测范围，可在控制台调整勾选，或在 API 的 `required_services` 中传入协议列表。已有 `udp_passive` 历史记录仍可查看。
 
 扫描节点在每个 IP 与 UDP 端口上按任务中的协议顺序探测。首次收到有效且匹配的响应后记录该服务，跳过该端点的剩余协议，然后处理下一端点。当前协议未确认时继续尝试下一个适用协议。控制台按列表显示顺序提交已选协议，API 可通过 `required_services` 的顺序指定探测优先级。
 
-先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按节点上报的协议能力和探测预算分配任务，旧节点可以继续领取默认的 UDP 任务。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
+先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按任务保存的协议列表和节点的探测预算分配任务。新增默认 UDP 任务需要支持七个默认候选的节点。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
 
 ## 协议范围
 
@@ -19,6 +19,10 @@ UDP 任务默认选择 DNS、EtherNet/IP 和 BACnet/IP（仅 IPv4）。在控制
 | DNS | 根 SOA，RD=0，无 ANY/EDNS/DNSSEC 或外部查询名 | 来源端点、事务 ID、完整消息和原问题匹配；记录数字 RCODE、TC、AA，不保留记录 |
 | NTP | 48 字节 v4 mode 3 客户端请求 | 来源端点、mode 4、版本、stratum、originate 时间戳匹配；记录协议版本和 KoD，不推断软件版本 |
 | STUN | 20 字节 Binding 请求 | 来源端点、magic cookie、96 位事务 ID、长度和 TLV 边界；成功要求合法 mapped-address，错误要求合法 error-code；不保存地址、软件名或错误原因 |
+| SNMPv3（161） | 无凭据的 USM 引擎发现 | 校验关联的 USM Report，保留协议版本和确认类型 |
+| CoAP（5683） | 根资源的可确认 GET | 校验同一消息的 ACK、Token 和响应结构，保留响应码；空 ACK 保持未确认 |
+| RPCbind v4（111） | ONC RPC NULL | 校验请求关联和接受状态，保留 RPCbind 版本；不查询注册表 |
+| SQL Browser（1434） | SSRP 单播发现 | 按来源端点和接收窗口关联，校验实例记录，只保留实例数 |
 
 使用现有 Tokio 1、Hickory 0.26 和 ring，无新增依赖或锁文件变更。请求 ID 使用平台安全随机源；每次重试更换。NTP 当前只接受基本 48 字节响应，带认证/扩展的其他长度保守保持未确认。STUN 不执行 TURN Allocate，也不据此证明提供 TURN 中继。
 
@@ -44,7 +48,7 @@ DNS TCP/UDP、DoH、DoT、VNC 及工业协议的实际范围见[完整支持矩�
 
 [DNS 扩展计划](https://github.com/wshijiang/network-mapping/blob/main/docs/DNS_DOH_DOT_VNC_PLAN.md)与[工业协议计划](https://github.com/wshijiang/network-mapping/blob/main/docs/INDUSTRIAL_SERVICE_DETECTION_PLAN.md)保留分批设计历史，当前能力以支持矩阵和任务文档为准。
 
-尚待后续交付的范围包括 Elasticsearch 原生明文/TLS Transport，以及 SNMP、NBNS、RPCbind、TFTP、SQL Browser、Memcached UDP、SIP、CoAP、QUIC/DTLS 等专项协议。
+SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带响应的明文单播端点。尚待后续交付的范围包括 Elasticsearch 原生 Transport、NBNS、TFTP、Memcached UDP、SIP、QUIC 和 DTLS。
 
 ## 验证
 

@@ -40,12 +40,21 @@ pub(crate) enum ProbeKind {
     Ldaps,
     Amqp,
     Amqps,
+    Mssql,
+    Rpcbind,
 }
 
 impl ProbeKind {
-    pub(crate) const INVENTORY_ONLY: [Self; 4] = [Self::Ldap, Self::Ldaps, Self::Amqp, Self::Amqps];
+    pub(crate) const INVENTORY_ONLY: [Self; 6] = [
+        Self::Ldap,
+        Self::Ldaps,
+        Self::Amqp,
+        Self::Amqps,
+        Self::Mssql,
+        Self::Rpcbind,
+    ];
 
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 33] = [
         Self::Modbus,
         Self::Enip,
         Self::S7,
@@ -77,11 +86,15 @@ impl ProbeKind {
         Self::Ftps,
         Self::Pop3s,
         Self::Imaps,
+        Self::Mssql,
+        Self::Rpcbind,
     ];
 
-    const ADAPTIVE_FALLBACK: [Self; 20] = [
+    const ADAPTIVE_FALLBACK: [Self; 22] = [
         Self::Redis,
         Self::Mysql,
+        Self::Mssql,
+        Self::Rpcbind,
         Self::Postgres,
         Self::Mongodb,
         Self::Mqtt,
@@ -149,6 +162,8 @@ impl ProbeKind {
             Self::Ldaps => "ldaps",
             Self::Amqp => "amqp",
             Self::Amqps => "amqps",
+            Self::Mssql => "mssql",
+            Self::Rpcbind => "rpcbind",
         }
     }
 
@@ -198,6 +213,8 @@ impl ProbeKind {
             Self::Ldaps => 636,
             Self::Amqp => 5672,
             Self::Amqps => 5671,
+            Self::Mssql => 1433,
+            Self::Rpcbind => 111,
         }
     }
 
@@ -229,6 +246,8 @@ impl ProbeKind {
                 | Self::Ldaps
                 | Self::Amqp
                 | Self::Amqps
+                | Self::Mssql
+                | Self::Rpcbind
         )
     }
 
@@ -593,6 +612,7 @@ fn primary_probe(port: u16) -> ProbeKind {
         502 => ProbeKind::Modbus,
         44818 => ProbeKind::Enip,
         102 => ProbeKind::S7,
+        111 => ProbeKind::Rpcbind,
         4840 => ProbeKind::Opcua,
         53 => ProbeKind::Dns,
         5900..=5909 => ProbeKind::Vnc,
@@ -611,6 +631,7 @@ fn primary_probe(port: u16) -> ProbeKind {
         990 => ProbeKind::Ftps,
         993 => ProbeKind::Imaps,
         995 => ProbeKind::Pop3s,
+        1433 => ProbeKind::Mssql,
         1883 => ProbeKind::Mqtt,
         8883 => ProbeKind::Mqtts,
         3306 => ProbeKind::Mysql,
@@ -1006,6 +1027,24 @@ mod tests {
             );
             assert!(attempts.len() <= config.max_probes_per_endpoint);
         }
+    }
+
+    #[test]
+    fn adaptive_detection_can_try_tds_and_rpcbind_on_custom_ports() {
+        let config = ServiceDetectionConfig::default();
+        let endpoints = [port(11433)];
+        let initial = initial_attempts(&endpoints, &config);
+        let fallback = fallback_attempts(&endpoints, &initial, &[], &config);
+        assert!(
+            fallback
+                .iter()
+                .any(|attempt| attempt.probe == ProbeKind::Mssql)
+        );
+        assert!(
+            fallback
+                .iter()
+                .any(|attempt| attempt.probe == ProbeKind::Rpcbind)
+        );
     }
 
     #[test]
