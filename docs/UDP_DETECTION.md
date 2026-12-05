@@ -4,13 +4,13 @@
 
 ## 当前任务与库 API
 
-plan v2 的 `udp_inventory` 原生引擎支持 DNS、EtherNet/IP、BACnet/IP、NTP、STUN、SNMPv3、CoAP、RPCbind v4、SQL Browser 和 HTTP/3。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
+plan v2 的 `udp_inventory` 支持下列默认协议，以及可单独选择的 NTP 和 STUN。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
 
-UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMPv3、CoAP、RPCbind v4、SQL Browser 和 HTTP/3，填写常用或自定义 UDP 端口即可。NTP 和 STUN 仍可显式选择。要缩小探测范围，可在控制台调整勾选，或在 API 的 `required_services` 中传入协议列表。已有 `udp_passive` 历史记录仍可查看。
+UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMPv3、CoAP、RPCbind v4、SQL Browser、HTTP/3、QUIC、DTLS 和 TFTP，填写常用或自定义 UDP 端口即可。要缩小探测范围，可在控制台调整勾选，或在 API 的 `required_services` 中传入协议列表。已有 `udp_passive` 历史记录仍可查看。
 
 扫描节点在每个 IP 与 UDP 端口上按任务中的协议顺序探测。首次收到有效且匹配的响应后记录该服务，跳过该端点的剩余协议，然后处理下一端点。当前协议未确认时继续尝试下一个适用协议。控制台按列表显示顺序提交已选协议，API 可通过 `required_services` 的顺序指定探测优先级。
 
-先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按任务保存的协议列表和节点的探测预算分配任务。新建默认 UDP 任务需要支持八个默认候选的节点。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
+先升级服务端，再配套升级扫描节点和 IPC 3 Worker，最后升级控制台。服务端会按任务保存的协议列表和节点的探测预算分配任务。新建默认 UDP 任务需要支持 11 个默认候选的节点。端点投影迁移及 API 示例见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md#udp-主动任务)。
 
 ## 协议范围
 
@@ -24,8 +24,13 @@ UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMP
 | RPCbind v4（111） | ONC RPC NULL | 校验请求关联和接受状态，保留 RPCbind 版本；不查询注册表 |
 | SQL Browser（1434） | SSRP 单播发现 | 按来源端点和接收窗口关联，校验实例记录，只保留实例数 |
 | HTTP/3（443） | QUIC 握手，ALPN `h3` | 固定目标 IP 和端口，完成证书校验和 `h3` 协商后记录握手证据 |
+| QUIC（DoQ 常用 853） | QUIC 握手，ALPN `doq` | 证书校验和 `doq` 协商成功后记录 QUIC，DNS 查询及其结果不在范围内 |
+| DTLS（例如 CoAPS 的 5684） | DTLS 1.2 握手 | 校验证书和服务名后记录 DTLS 1.2，不交换应用数据 |
+| TFTP（69） | 随机文件名的只读请求 | 等待来自目标 IP 的「文件不存在」或「访问违规」应答，接受服务端切换源端口，记录错误码和端口切换状态 |
 
-HTTP/3 使用 Quinn 和现有 rustls 证书配置。证书签给域名时，在高级识别参数中填写 TLS 服务名（API 为 `service_probe_options.server_name`）。省略时按目标 IP 验证证书。私有 CA 可通过 `tls_ca_pem` 增加。TLS 服务名仅用于 SNI 和证书验证，连接始终使用任务中的 IP 和端口。探测遵守任务的单次超时及取消信号，每次最多发送 32 个 QUIC 数据报，无 HTTP 请求。
+证书签给域名时，在高级识别参数中填写 TLS 服务名（API 为 `service_probe_options.server_name`）。省略时按目标 IP 验证证书。私有 CA 可通过 `tls_ca_pem` 增加。TLS 服务名用于 SNI 和证书验证，连接始终使用任务中的 IP 和端口。HTTP/3 和 QUIC 使用 Quinn，每次最多发送 32 个 QUIC 数据报。DTLS 使用 OpenSSL，GNU/Linux 构建时需 OpenSSL 开发库，运行时需配套动态库；发布的 musl 构建静态链接。DTLS 1.3、PSK 和客户端证书认证暂未接入。
+
+TFTP 只接收首轮错误应答。以目标 IP、独立客户端源端口及探测窗口关联结果。TFTP 错误没有事务 ID，关联强度低于带随机事务 ID 的协议。探测不继续文件传输，也不保存服务端返回的错误文本。
 
 请求 ID 使用平台安全随机源，每次重试更换。NTP 当前只接受基本 48 字节响应，带认证或扩展的其他长度保持未确认。STUN 仅执行 Binding 探测。
 
@@ -33,7 +38,7 @@ HTTP/3 使用 Quinn 和现有 rustls 证书配置。证书签给域名时，在�
 
 `probe(SocketAddr, UdpService, ProbeOptions, watch::Receiver<bool>)` 返回结构化 `ProbeResult`。默认每次超时 2 秒、2 次尝试；允许 1–2 次及单次不超过 5 秒。取消信号为 true 或控制通道关闭均停止。调用方必须在授权目标范围内执行，负责全局/每 IP 速率、并发、任务期限和持久化；当前库 API 不提供批量扫描入口。
 
-连接式 UDP 过滤其他来源端点；本批不支持 TFTP 式服务端端口切换。拒绝端口 0、未指定地址、组播和有限广播（含 IPv4-mapped IPv6），不进行广播发现。接收缓冲多保留一个字节，超过 8 KiB 的报文整体拒绝，最多处理 32 个不匹配报文；DNS 在解码前限制声明的记录总数为 64。无效数据不能延长绝对超时。
+独立库的连接式 UDP 按来源 IP 和端口过滤响应。拒绝端口 0、未指定地址、组播和有限广播（含 IPv4-mapped IPv6）。接收缓冲多保留一个字节，超过 8 KiB 的报文整体拒绝，最多处理 32 个不匹配报文；DNS 在解码前限制声明的记录总数为 64。无效数据不能延长绝对超时。
 
 | status | 含义 |
 | --- | --- |
@@ -51,7 +56,7 @@ DNS TCP/UDP、DoH、DoT、VNC 及工业协议的实际范围见[完整支持矩�
 
 [DNS 扩展计划](https://github.com/wshijiang/network-mapping/blob/main/docs/DNS_DOH_DOT_VNC_PLAN.md)与[工业协议计划](https://github.com/wshijiang/network-mapping/blob/main/docs/INDUSTRIAL_SERVICE_DETECTION_PLAN.md)保留分批设计历史，当前能力以支持矩阵和任务文档为准。
 
-SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带响应的明文单播端点。HTTP/3 的证据范围为证书已验证的 `h3` 握手。Elasticsearch 原生 Transport、NBNS、TFTP、Memcached UDP、SIP、DTLS、通用 QUIC 与 mDNS/SSDP 发现暂未提供。
+SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带响应的明文单播端点。QUIC 识别限于证书已验证的 `h3` 或 `doq` 握手。NBNS、Memcached UDP、SIP 与 mDNS/SSDP 发现暂未提供。
 
 ## 验证
 
@@ -61,6 +66,8 @@ SNMPv3 目前仅确认 USM 发现响应。CoAP 目前仅识别在 ACK 中携带�
 cargo test --locked --lib udp_probe
 cargo test --locked --lib scan::engines::udp
 cargo test --locked --lib scan::engines::http3
+cargo test --locked --lib scan::engines::dtls
+cargo test --locked --lib scan::engines::tftp
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ```

@@ -31,7 +31,7 @@ required = false
 # standard keeps one port-mapped probe; adaptive adds bounded fallback probes;
 # exhaustive tries every supported safe protocol module on each TCP endpoint.
 strategy = "adaptive"
-max_probes_per_endpoint = 37
+max_probes_per_endpoint = 38
 # Only candidates at or above this confidence are reported as identified services.
 confidence_threshold = 80
 zgrab_path = "zgrab2"

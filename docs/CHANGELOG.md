@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **扩展传输协议识别** UDP 默认候选加入 TFTP、证书验证的 DTLS 1.2 和协商 `doq` 的 QUIC。TCP 自动识别加入 Elasticsearch 兼容 Transport 的明文及 TLS 握手，默认预算覆盖 38 个候选。[UDP 使用说明](UDP_DETECTION.md) · [TCP 使用说明](USAGE.md#elasticsearch-兼容-transport)
+
 - **HTTP/3 服务识别** UDP 默认候选加入 HTTP/3，支持自定义端口。QUIC 完成证书验证并协商 `h3` 后记录服务。[使用说明](UDP_DETECTION.md#协议范围)
 
 - **TCP 逐轮回退** `adaptive` 在同一端点逐个尝试剩余协议，确认具体服务后停止。默认预算覆盖 37 个候选，单次服务探测默认超时为 10 秒。阶段超时保留已确认结果，并标记未完成端点。[使用说明](USAGE.md#检测方式与-jarm-主动采集)

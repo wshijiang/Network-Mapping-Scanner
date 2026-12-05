@@ -12,7 +12,7 @@
 
 ## UDP 扩展状态
 
-在控制台选择「UDP 服务识别」并填写目标端口。默认识别 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4 单播）、SNMPv3、CoAP、RPCbind v4、SQL Browser 和 HTTP/3。HTTP/3 证书签给域名时，在高级识别参数中填写 TLS 服务名。如需识别 NTP 或 STUN，请勾选协议并填写目标端口，常用值为 `123` 或 `3478`。节点按任务中的协议顺序探测，每个 IP 与 UDP 端口只记录首个确认的服务。详见 [UDP 探测](UDP_DETECTION.md)。
+在控制台选择「UDP 服务识别」并填写目标端口。默认识别 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4 单播）、SNMPv3、CoAP、RPCbind v4、SQL Browser、HTTP/3、QUIC、DTLS 和 TFTP。HTTP/3、QUIC 或 DTLS 的证书签给域名时，在高级识别参数中填写 TLS 服务名。如需识别 NTP 或 STUN，请勾选协议并填写目标端口，常用值为 `123` 或 `3478`。节点按任务中的协议顺序探测，每个 IP 与 UDP 端口只记录首个确认的服务。详见 [UDP 探测](UDP_DETECTION.md)。
 
 ## 服务识别
 
@@ -25,7 +25,7 @@
 enabled = true
 required = false
 strategy = "adaptive"
-max_probes_per_endpoint = 37
+max_probes_per_endpoint = 38
 confidence_threshold = 80
 zgrab_path = "zgrab2"
 senders = 200
@@ -39,7 +39,7 @@ max_result_bytes = 65536
 - `strategy = "standard"` 按端口选择应用握手，HTTPS 端口同时尝试 DoH。默认 `adaptive` 首轮结合端口线索、Banner、TLS 和 HTTP(S)，然后每轮为每个仍待确认的 TCP 端点尝试一个候选。确认具体服务后停止普通回退，HTTPS 可继续做 DoH 细分。`exhaustive` 会批量执行全部自动候选。
 - 465、990、993、995 和 8883 分别使用 SMTPS、FTPS、IMAPS、POP3S 和 MQTTS
   应用握手，不会只识别成通用 TLS；非标准端口确认存在 TLS 后会优先尝试这些安全协议。
-- `max_probes_per_endpoint` 限制 `adaptive` 模式每个端点的探测数，默认 37，可覆盖全部候选。`target_timeout_seconds` 默认为 10 秒。`confidence_threshold` 控制写入 `service` 字段所需的最低置信度。阶段超时时，已确认结果仍会上报，受影响的其余端点显示「识别未完成」。
+- `max_probes_per_endpoint` 限制 `adaptive` 模式每个端点的探测数，默认 38，可覆盖全部候选。`target_timeout_seconds` 默认为 10 秒。`confidence_threshold` 控制写入 `service` 字段所需的最低置信度。阶段超时时，已确认结果仍会上报，受影响的其余端点显示「识别未完成」。
 - service observation 只保留最终服务关联的应用握手；应用模块已经包含 TLS 时不重复保存，
   HTTPS 则额外关联一份独立 TLS 握手。未识别端点不保存全部失败详情。
 - 上传批次同时限制为最多 500 条 observation 和最多 8 MiB JSON，避免少量大握手产生超大请求。
@@ -72,6 +72,12 @@ LDAP 仅尝试匿名 Root DSE 查询并记录关联的结果码。AMQP 支持 0-
 TCP 自动识别在 `1433` 和 `111` 优先尝试 TDS 和 RPCbind。默认 adaptive 模式也会在非标准端口进行预算内回退。若只需确认其中一个协议，可在「指定 TCP 协议」中选择，或通过 API 分别使用 `mssql`、`rpcbind`。TDS 只处理明文 PRELOGIN 协商并记录加密模式，在登录或建立 TLS 之前停止。RPCbind v4 以匹配的 NULL 应答确认，TCP 模式校验分片及记录边界。
 
 Elasticsearch REST 由 HTTP 技术栈规则识别。节点间 Transport 使用独立二进制协议，端口号和通用 TLS 证据不足以确认该协议。[REST 识别说明](https://github.com/wshijiang/network-mapping/blob/main/docs/WEB_DETECTION.md#elasticsearch-与-opensearch-rest)
+
+### Elasticsearch 兼容 Transport
+
+TCP 自动识别会在常用端口 `9300` 优先探测 Elasticsearch 兼容 Transport。其他端口可通过 `adaptive` 回退探测。也可在 TCP 盘点中选择 `elasticsearch_transport`，并填写明确的目标端口。
+
+探测涵盖两种 Transport 握手帧及明文和 TLS 包装，关联请求 ID，并记录协商的 Transport 协议版本。TLS 使用系统证书和任务提供的公开 CA。证书签给域名时填写 TLS 服务名。要求客户端证书的端点可能无法完成握手。证据只确认 Transport 兼容性，没有加入集群、查询索引或读取节点数据。
 
 ## RDP 识别与故障排查
 

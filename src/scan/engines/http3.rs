@@ -1,4 +1,4 @@
-//! Confirm HTTP/3 from a verified QUIC handshake and negotiated h3 ALPN.
+//! Confirm QUIC services using the negotiated ALPN and a verified handshake.
 use crate::types::ServiceDetectionConfig;
 use quinn::{
     AsyncUdpSocket, ClientConfig, Endpoint, EndpointConfig, Runtime, TokioRuntime, TransportConfig,
@@ -19,6 +19,8 @@ use tokio_rustls::rustls;
 
 const MAX_SENT_DATAGRAMS: usize = 32;
 const H3_NO_ERROR: u32 = 0x100;
+pub(super) const HTTP3_ALPN: &[&[u8]] = &[b"h3"];
+pub(super) const QUIC_ALPN: &[&[u8]] = &[b"doq"];
 
 // The OS filters the receive path of the connected socket. Also check the send
 // address explicitly: on some systems sendmsg can override the connected peer.
@@ -68,9 +70,12 @@ impl AsyncUdpSocket for TargetSocket {
     }
 }
 
-pub(super) fn client_config(config: &ServiceDetectionConfig) -> io::Result<ClientConfig> {
+pub(super) fn client_config(
+    config: &ServiceDetectionConfig,
+    alpn: &[&[u8]],
+) -> io::Result<ClientConfig> {
     let mut tls = super::encrypted_dns::tls_config(config)?;
-    tls.alpn_protocols = vec![b"h3".to_vec()];
+    tls.alpn_protocols = alpn.iter().map(|token| token.to_vec()).collect();
     tls.resumption = rustls::client::Resumption::disabled();
     let crypto = QuicClientConfig::try_from(tls).map_err(io::Error::other)?;
     let mut client = ClientConfig::new(Arc::new(crypto));
@@ -115,14 +120,20 @@ pub(super) async fn probe(
         Ok(Ok(connection)) => connection,
         _ => return Ok(None),
     };
-    let confirmed = connection.remote_address() == target
-        && connection
-            .handshake_data()
-            .and_then(|data| data.downcast::<HandshakeData>().ok())
-            .is_some_and(|data| data.protocol.as_deref() == Some(b"h3"));
-    connection.close(H3_NO_ERROR.into(), b"");
-    Ok(confirmed
-        .then(|| json!({"confirmation":"quic_handshake","alpn":"h3","certificate_verified":true})))
+    let alpn = connection
+        .handshake_data()
+        .and_then(|data| data.downcast::<HandshakeData>().ok())
+        .and_then(|data| data.protocol)
+        .and_then(|token| String::from_utf8(token).ok());
+    let close = if alpn.as_deref() == Some("h3") {
+        H3_NO_ERROR
+    } else {
+        0
+    };
+    connection.close(close.into(), b"");
+    Ok(alpn.filter(|_| connection.remote_address() == target).map(
+        |alpn| json!({"confirmation":"quic_handshake","alpn":alpn,"certificate_verified":true}),
+    ))
 }
 
 #[cfg(test)]
@@ -163,13 +174,13 @@ mod tests {
         let peer = tokio::spawn({
             let server = server.clone();
             async move {
-                if let Some(incoming) = server.accept().await
-                    && let Ok(connection) = incoming.await
-                {
-                    assert!(
-                        connection.accept_bi().await.is_err(),
-                        "probe opened an HTTP request stream"
-                    );
+                while let Some(incoming) = server.accept().await {
+                    if let Ok(connection) = incoming.await {
+                        assert!(
+                            connection.accept_bi().await.is_err(),
+                            "probe opened an application request stream"
+                        );
+                    }
                 }
             }
         });
@@ -233,6 +244,22 @@ mod tests {
         );
         assert!(
             fixture(services, b"h3", "probe.test", false)
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn quic_inventory_falls_back_to_doq_on_a_custom_port() {
+        let result = fixture(&["http3", "quic"], b"doq", "probe.test", true).await;
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].service.as_deref(), Some("quic"));
+        assert_eq!(
+            result[0].data.as_ref().unwrap()["evidence"][0]["result"]["alpn"],
+            "doq"
+        );
+        assert!(
+            fixture(&["quic"], b"unknown", "probe.test", true)
                 .await
                 .is_empty()
         );

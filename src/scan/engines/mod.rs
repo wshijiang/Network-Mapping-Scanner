@@ -7,7 +7,10 @@ pub(crate) mod zgrab2;
 
 pub(crate) mod native;
 mod tcp_inventory;
+mod tftp;
 
+mod dtls;
+mod elasticsearch_transport;
 pub(crate) mod encrypted_dns;
 mod http3;
 

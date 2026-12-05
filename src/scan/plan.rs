@@ -1,5 +1,5 @@
 use super::detection::ProbeKind;
-use super::engines::udp::INVENTORY_SERVICES;
+use super::engines::udp::{INVENTORY_SERVICES, uses_tls};
 use crate::error::ScannerError;
 use crate::types::{DnsConfig, NucleiConfig, ServiceDetectionConfig};
 
@@ -173,7 +173,7 @@ impl ScanPlan {
             let udp_tls = self
                 .required_services
                 .iter()
-                .any(|service| service == "http3");
+                .any(|service| uses_tls(service));
             let mut options = self.service_probe_options.clone();
             if udp_tls {
                 options.server_name = None;
@@ -389,7 +389,7 @@ mod tests {
         }))
         .unwrap();
         assert!(plan.validate().is_ok());
-        plan.required_services.retain(|service| service != "http3");
+        plan.required_services.retain(|service| !uses_tls(service));
         assert!(plan.validate().is_err());
     }
 
