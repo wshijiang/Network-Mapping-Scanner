@@ -349,10 +349,11 @@ pub(crate) fn initial_attempts(
                         push_unique(&mut probes, probe);
                     }
                     probes.retain(allowed);
-                    if probes.is_empty() && !config.allowed_tcp_services.is_empty() {
-                        if let Some(probe) = ProbeKind::ALL.into_iter().find(allowed) {
-                            probes.push(probe);
-                        }
+                    if probes.is_empty()
+                        && !config.allowed_tcp_services.is_empty()
+                        && let Some(probe) = ProbeKind::ALL.into_iter().find(allowed)
+                    {
+                        probes.push(probe);
                     }
                     probes.truncate(budget);
                     probes
