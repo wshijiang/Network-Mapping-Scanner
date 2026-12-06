@@ -57,7 +57,7 @@ TCP 默认省略或留空 `scan_plan.required_services`，使用常规自动识�
 
 UDP 使用 plan v2 的 `udp_inventory`，无需 masscan 命中。无有效响应不判定开放或关闭。当前每任务仅一种传输，不支持 UDP 域名后续任务。旧版本的 `udp_passive` 被动接收模式已移除，节点不再声明 `opcua_pubsub` / `enip_io` 协议能力。[UDP 协议范围](UDP_DETECTION.md#协议范围)
 
-节点声明协议能力及 `max_service_probes`；所选协议数不得超过节点预算。原生引擎共用累计期限、取消、限速及 ACK 检查点；UDP 限制最多 256 个地址、最多 32 个明确端口。
+节点声明协议能力及 `max_service_probes`；所选协议数不得超过节点预算。原生引擎共用累计期限、取消、限速及 ACK 检查点；计划版本 4 的 UDP 任务支持常规单播 IP、CIDR 和端口范围。节点逐个生成候选端点，累计运行期限和限速同样适用。使用独立 worker 时，worker 也需要支持 UDP 范围。
 
 完整支持矩阵、任务示例、参数边界和配套服务端投影迁移见[服务协议识别与部署](https://github.com/wshijiang/network-mapping/blob/main/docs/SERVICE_PROTOCOLS.md)。Worker 必须配套 [IPC 3 模块包](MODULE_UPDATES.md)。
 

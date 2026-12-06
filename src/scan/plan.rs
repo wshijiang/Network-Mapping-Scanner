@@ -5,6 +5,7 @@ use crate::types::{DnsConfig, NucleiConfig, ServiceDetectionConfig};
 
 pub(crate) const SCAN_PLAN_VERSION: u16 = 1;
 const TRANSPORT_PLAN_VERSION: u16 = 3;
+pub(crate) const UDP_RANGE_PLAN_VERSION: u16 = 4;
 const LEGACY_TCP_SERVICES: [&str; 10] = [
     "dns", "vnc", "dot", "doh", "modbus", "enip", "s7", "opcua", "mqtt", "mqtts",
 ];
@@ -12,24 +13,36 @@ const LEGACY_TCP_SERVICES: [&str; 10] = [
 pub(crate) fn explicit_inventory_ports(
     expression: &str,
 ) -> Result<std::collections::BTreeSet<u16>, ScannerError> {
-    let invalid = || ScannerError::Scan("inventory requires 1 to 32 explicit ports".into());
-    let mut ports = std::collections::BTreeSet::new();
+    let ports = inventory_ports(expression)?;
+    if ports.len() > 32 {
+        return Err(ScannerError::Scan(
+            "inventory requires 1 to 32 explicit ports".into(),
+        ));
+    }
+    Ok(ports)
+}
+
+pub(crate) fn inventory_ports(
+    expression: &str,
+) -> Result<std::collections::BTreeSet<u16>, ScannerError> {
+    let invalid = || ScannerError::Scan("inventory requires valid explicit ports".into());
+    let mut ranges = Vec::new();
     for part in expression.split(',') {
-        let mut range = part.trim().split('-');
-        let first: u16 = range.next().unwrap_or("").parse().map_err(|_| invalid())?;
-        let last: u16 = range
-            .next()
-            .map(str::parse)
-            .transpose()
-            .map_err(|_| invalid())?
-            .unwrap_or(first);
-        if range.next().is_some() || first == 0 || last < first || last - first > 31 {
+        let part = part.trim();
+        let (first, last) = part.split_once('-').unwrap_or((part, part));
+        let first: u16 = first.trim().parse().map_err(|_| invalid())?;
+        let last: u16 = last.trim().parse().map_err(|_| invalid())?;
+        if first == 0 || last < first {
             return Err(invalid());
         }
-        ports.extend(first..=last);
-        if ports.len() > 32 {
-            return Err(invalid());
-        }
+        ranges.push((first, last));
+    }
+    ranges.sort_unstable();
+    let mut ports = std::collections::BTreeSet::new();
+    let mut end = 0u32;
+    for (first, last) in ranges {
+        ports.extend((u32::from(first).max(end + 1)..=u32::from(last)).map(|port| port as u16));
+        end = end.max(u32::from(last));
     }
     Ok(ports)
 }
@@ -129,7 +142,12 @@ impl ScanCapabilities {
             stages.push("vulnerability_detection");
         }
         Self {
-            plan_versions: vec![SCAN_PLAN_VERSION, 2, TRANSPORT_PLAN_VERSION],
+            plan_versions: vec![
+                SCAN_PLAN_VERSION,
+                2,
+                TRANSPORT_PLAN_VERSION,
+                UDP_RANGE_PLAN_VERSION,
+            ],
             profiles,
             stages,
             explicit_dns_resolvers: dns.enabled,
@@ -187,7 +205,9 @@ impl ScanPlan {
         self.service_probe_options
             .validate()
             .map_err(ScannerError::Scan)?;
-        if self.version == TRANSPORT_PLAN_VERSION {
+        if self.version == TRANSPORT_PLAN_VERSION
+            || (self.version == UDP_RANGE_PLAN_VERSION && self.profile == "service_inventory")
+        {
             let valid_stages = matches!(
                 self.stages.as_slice(),
                 [
@@ -203,6 +223,7 @@ impl ScanPlan {
             );
             if self.profile != "service_inventory"
                 || !valid_stages
+                || (self.version == UDP_RANGE_PLAN_VERSION && self.udp_inventory.is_none())
                 || (self.udp_inventory.is_none() && self.tcp_services.is_empty())
                 || self
                     .tcp_services
@@ -231,7 +252,11 @@ impl ScanPlan {
                 ));
             }
             if let Some(udp) = &self.udp_inventory {
-                explicit_inventory_ports(&udp.ports)?;
+                if self.version == UDP_RANGE_PLAN_VERSION {
+                    inventory_ports(&udp.ports)?;
+                } else {
+                    explicit_inventory_ports(&udp.ports)?;
+                }
             }
             return Ok(());
         }
@@ -250,7 +275,7 @@ impl ScanPlan {
                 options.server_name = None;
                 options.tls_ca_pem = None;
             }
-            if self.version != 2
+            if !matches!(self.version, 2 | UDP_RANGE_PLAN_VERSION)
                 || self.stages.len() != 1
                 || self.stages[0].kind != ScanStageKind::ServiceDetection
                 || !self.stages[0].required
@@ -268,9 +293,7 @@ impl ScanPlan {
                     .any(|service| !INVENTORY_SERVICES.contains(&service.as_str()))
                 || options != crate::types::ServiceProbeOptions::default()
             {
-                return Err(ScannerError::Scan(
-                    "invalid version 2 UDP inventory plan".into(),
-                ));
+                return Err(ScannerError::Scan("invalid UDP inventory plan".into()));
             }
             return Ok(());
         }

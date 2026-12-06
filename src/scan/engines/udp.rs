@@ -2,7 +2,7 @@
 use super::{dtls, http3, industrial, inventory_protocols, tftp, zgrab2::EngineOutcome};
 use crate::{
     error::ScannerError,
-    scan::plan::explicit_inventory_ports,
+    scan::plan::{explicit_inventory_ports, inventory_ports},
     scan::{PortObservation, ScanObservation, ServiceObservation},
     types::{ServiceDetectionConfig, TargetParams},
     udp_probe::{Request, UdpService},
@@ -91,6 +91,124 @@ pub(crate) fn targets(target: &TargetParams) -> Result<Vec<PortObservation>, Sca
         })
         .collect())
 }
+// Keep the input as disjoint address intervals and a bounded 16-bit port set.
+pub(crate) struct TargetRange {
+    addresses: Vec<(bool, u128, u128)>,
+    ports: std::collections::BTreeSet<u16>,
+}
+
+impl TargetRange {
+    pub(crate) fn new(target: &TargetParams) -> Result<Self, ScannerError> {
+        let mut addresses = Vec::new();
+        for part in target
+            .ip
+            .split([',', ' ', '\n'])
+            .filter(|part| !part.is_empty())
+        {
+            let net: ipnet::IpNet = part
+                .parse()
+                .or_else(|_| part.parse::<IpAddr>().map(Into::into))
+                .map_err(|_| invalid("invalid UDP target"))?;
+            let first = net
+                .hosts()
+                .next()
+                .ok_or_else(|| invalid("invalid UDP target"))?;
+            let last = match net {
+                ipnet::IpNet::V4(net) if net.prefix_len() < 31 => {
+                    IpAddr::V4(std::net::Ipv4Addr::from_bits(net.broadcast().to_bits() - 1))
+                }
+                _ => net.broadcast(),
+            };
+            if !is_unicast(net.addr()) || !is_unicast(first) || !is_unicast(last) {
+                return Err(invalid("UDP targets must be unicast"));
+            }
+            match (first, last) {
+                (IpAddr::V4(first), IpAddr::V4(last)) => addresses.push((
+                    false,
+                    u128::from(first.to_bits()),
+                    u128::from(last.to_bits()),
+                )),
+                (IpAddr::V6(first), IpAddr::V6(last)) => {
+                    addresses.push((true, first.to_bits(), last.to_bits()))
+                }
+                _ => return Err(invalid("inconsistent UDP target address family")),
+            }
+        }
+        if addresses.is_empty() {
+            return Err(invalid("empty UDP targets"));
+        }
+        addresses.sort_unstable();
+        let mut merged: Vec<(bool, u128, u128)> = Vec::new();
+        for (ipv6, first, last) in addresses {
+            if let Some((previous_family, _, previous_last)) = merged.last_mut()
+                && *previous_family == ipv6
+                && first <= previous_last.saturating_add(1)
+            {
+                *previous_last = (*previous_last).max(last);
+            } else {
+                merged.push((ipv6, first, last));
+            }
+        }
+        Ok(Self {
+            addresses: merged,
+            ports: inventory_ports(&target.port)?,
+        })
+    }
+
+    pub(crate) fn endpoint_count(&self) -> usize {
+        let addresses = self
+            .addresses
+            .iter()
+            .fold(0u128, |result, (_, first, last)| {
+                result.saturating_add((last - first).saturating_add(1))
+            });
+        usize::try_from(addresses)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(self.ports.len())
+    }
+
+    fn endpoints(&self) -> impl Iterator<Item = SocketAddr> + '_ {
+        self.addresses.iter().flat_map(move |&(ipv6, first, last)| {
+            (first..=last).flat_map(move |address| {
+                let ip = if ipv6 {
+                    IpAddr::V6(std::net::Ipv6Addr::from_bits(address))
+                } else {
+                    IpAddr::V4(std::net::Ipv4Addr::from_bits(address as u32))
+                };
+                self.ports
+                    .iter()
+                    .map(move |&port| SocketAddr::new(ip, port))
+            })
+        })
+    }
+}
+
+pub(crate) async fn run_range(
+    config: &ServiceDetectionConfig,
+    target: &TargetParams,
+    open_tcp: &[PortObservation],
+    cancel: &AtomicBool,
+    journal: Option<&mut crate::journal::ScanJournal<'_>>,
+) -> Result<EngineOutcome, ScannerError> {
+    let targets = TargetRange::new(target)?;
+    let exclusions: std::collections::HashSet<_> = open_tcp
+        .iter()
+        .filter(|port| port.protocol == "tcp" && port.state == "open")
+        .filter_map(|port| {
+            port.ip
+                .parse::<IpAddr>()
+                .ok()
+                .map(|ip| (ip.to_canonical(), port.port))
+        })
+        .collect();
+    let endpoints = targets
+        .endpoints()
+        .take_while(|_| !cancel.load(Ordering::Relaxed))
+        .filter(|endpoint| !exclusions.contains(&(endpoint.ip().to_canonical(), endpoint.port())))
+        .map(Ok);
+    run_endpoints(config, endpoints, cancel, journal).await
+}
+
 fn bacnet_response(p: &[u8]) -> Option<Value> {
     // BVLC Original-Unicast-NPDU only; no BBMD forwarded address attribution.
     if p.len() < 15
@@ -195,10 +313,25 @@ pub(crate) async fn run(
     config: &ServiceDetectionConfig,
     ports: &[PortObservation],
     cancel: &AtomicBool,
+    journal: Option<&mut crate::journal::ScanJournal<'_>>,
+) -> Result<EngineOutcome, ScannerError> {
+    if ports.iter().any(|port| port.protocol != "udp") {
+        return Err(invalid("UDP inventory requires UDP endpoints"));
+    }
+    let endpoints = ports.iter().map(|port| {
+        let ip = port.ip.parse().map_err(|_| invalid("invalid UDP IP"))?;
+        Ok(SocketAddr::new(ip, port.port))
+    });
+    run_endpoints(config, endpoints, cancel, journal).await
+}
+
+async fn run_endpoints(
+    config: &ServiceDetectionConfig,
+    endpoints: impl Iterator<Item = Result<SocketAddr, ScannerError>>,
+    cancel: &AtomicBool,
     mut journal: Option<&mut crate::journal::ScanJournal<'_>>,
 ) -> Result<EngineOutcome, ScannerError> {
-    if ports.iter().any(|p| p.protocol != "udp")
-        || config.required_services.is_empty()
+    if config.required_services.is_empty()
         || config
             .required_services
             .iter()
@@ -232,8 +365,17 @@ pub(crate) async fn run(
                 .saturating_sub(prior),
         );
     let first = journal.as_ref().map_or(0, |j| j.state.chunk);
+    let mut result_bytes = 0usize;
+    if let Some(journal) = &journal {
+        for observation in &journal.state.observations {
+            if matches!(observation, ScanObservation::Service(service) if service.protocol == "udp")
+            {
+                result_bytes = result_bytes.saturating_add(serde_json::to_vec(observation)?.len());
+            }
+        }
+    }
     let mut results = Vec::new();
-    for (index, port) in ports.iter().enumerate().skip(first) {
+    for (index, endpoint) in endpoints.enumerate().skip(first) {
         if cancel.load(Ordering::Relaxed) {
             return Ok(EngineOutcome::Cancelled);
         }
@@ -252,8 +394,10 @@ pub(crate) async fn run(
             )?;
             j.start_block()?;
         }
-        let ip: IpAddr = port.ip.parse().map_err(|_| invalid("invalid UDP IP"))?;
-        if port.port == 0 || !is_unicast(ip) {
+        let target = endpoint?;
+        let ip = target.ip();
+        let port = target.port();
+        if port == 0 || !is_unicast(ip) {
             return Err(invalid("invalid UDP endpoint"));
         }
         let mut part = Vec::new();
@@ -271,7 +415,6 @@ pub(crate) async fn run(
             }
             let end =
                 deadline.min(Instant::now() + Duration::from_secs(config.target_timeout_seconds));
-            let target = SocketAddr::new(ip, port.port);
             let future = async {
                 match service.as_str() {
                     "http3" | "quic" => {
@@ -338,7 +481,7 @@ pub(crate) async fn run(
                     &json!({"result":result,"truncated":false}),
                     config.max_result_bytes,
                 );
-                part.push(ScanObservation::Service(ServiceObservation{ip:port.ip.clone(),port:port.port,protocol:"udp".into(),service:Some(name.into()),banner:None,source:"native_udp".into(),data:Some(json!({"schema_version":2,"confidence":100,"selected_probe":service,"evidence":[{"role":"application_handshake","module":service,"result":result["result"],"truncated":result["truncated"]}]})),observed_at:chrono::Utc::now().timestamp_millis()}));
+                part.push(ScanObservation::Service(ServiceObservation{ip:ip.to_string(),port,protocol:"udp".into(),service:Some(name.into()),banner:None,source:"native_udp".into(),data:Some(json!({"schema_version":2,"confidence":100,"selected_probe":service,"evidence":[{"role":"application_handshake","module":service,"result":result["result"],"truncated":result["truncated"]}]})),observed_at:chrono::Utc::now().timestamp_millis()}));
             }
             // Keep the pause even when the next probe will target a different endpoint.
             let rate = config.server_rate_limit.clamp(1, 5);
@@ -353,6 +496,15 @@ pub(crate) async fn run(
             if !part.is_empty() {
                 break;
             }
+        }
+        for observation in &part {
+            result_bytes = result_bytes.saturating_add(serde_json::to_vec(observation)?.len());
+        }
+        if result_bytes > crate::modules::protocol::MAX_RESULTS {
+            return Ok(EngineOutcome::Partial(
+                results,
+                "udp_inventory_result_capacity_exceeded".into(),
+            ));
         }
         if let Some(j) = journal.as_mut() {
             j.save(
@@ -370,11 +522,53 @@ pub(crate) async fn run(
             }
         }));
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(EngineOutcome::Cancelled);
+    }
     Ok(EngineOutcome::Completed(results))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn broad_target_ranges_only_materialize_requested_endpoints() {
+        let target = TargetParams {
+            ip: "2001:db8::/64,2001:db8::1/128".into(),
+            port: "1-65535,53".into(),
+            rate: 1,
+            address_family: "ipv6".into(),
+        };
+        let targets = TargetRange::new(&target).unwrap();
+        assert_eq!(targets.addresses.len(), 1);
+        assert_eq!(targets.ports.len(), 65535);
+        assert_eq!(targets.endpoint_count(), usize::MAX);
+        assert_eq!(
+            targets.endpoints().take(2).collect::<Vec<_>>(),
+            [
+                "[2001:db8::]:1".parse::<SocketAddr>().unwrap(),
+                "[2001:db8::]:2".parse::<SocketAddr>().unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn range_matches_legacy_order_and_deduplicates_overlapping_ipv4_hosts() {
+        let target = TargetParams {
+            ip: "192.0.2.2,192.0.2.0/29".into(),
+            port: "443,52-53".into(),
+            rate: 1,
+            address_family: "ipv4".into(),
+        };
+        let legacy: Vec<_> = targets(&target)
+            .unwrap()
+            .into_iter()
+            .map(|port| SocketAddr::new(port.ip.parse().unwrap(), port.port))
+            .collect();
+        let stream = TargetRange::new(&target).unwrap();
+        assert_eq!(stream.endpoint_count(), legacy.len());
+        assert_eq!(stream.endpoints().collect::<Vec<_>>(), legacy);
+    }
+
     #[test]
     fn limits_and_transport_are_explicit() {
         let t = TargetParams {
