@@ -12,11 +12,7 @@
 
 ## 版本更新
 
-| 文档 | 内容 |
-| --- | --- |
-| [更新日志](CHANGELOG.md) | 自上次发布 tag 以来的扫描端变动、固定比较范围与升级兼容注意 |
-| [DNS 与 VNC 服务识别扩展计划](https://docs.abdc.world/s/DNS_DOH_DOT_VNC_PLAN/) | DNS TCP/UDP、DoH/DoT、VNC 已接入；历史分批设计及验收边界 |
-| [工业与物联网服务识别扩展计划](https://docs.abdc.world/s/INDUSTRIAL_SERVICE_DETECTION_PLAN/) | Modbus TCP、EtherNet/IP、S7、OPC UA、BACnet/IP 及原生 MQTT/MQTTS；精确子集以支持矩阵为准 |
+请参见 [更新日志](CHANGELOG.md)  自上次发布 tag 以来的扫描端变动、固定比较范围与升级兼容注意
 
 ## 从这里开始
 
