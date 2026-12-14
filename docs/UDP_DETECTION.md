@@ -4,7 +4,7 @@
 
 ## 当前任务与库 API
 
-plan v2 的 `udp_inventory` 支持下列默认协议，以及可单独选择的 NTP 和 STUN。DNS、NTP 和 STUN 复用独立库 `scanner_rs::udp_probe` 的报文校验。
+plan v2 的 `udp_inventory` 支持下列默认协议，以及可单独选择的 NTP 和 STUN。DNS、NTP 和 STUN 复用独立库 `cyberspace_mapping_scanner::udp_probe` 的报文校验。
 
 UDP 任务默认选择 DNS、EtherNet/IP、经典 BACnet/IP（仅 IPv4）、SNMPv3、CoAP、RPCbind v4、SQL Browser、HTTP/3、QUIC、DTLS 和 TFTP，填写常用或自定义 UDP 端口即可。要缩小探测范围，可在控制台调整勾选，或在 API 的 `required_services` 中传入协议列表。已有 `udp_passive` 历史记录仍可查看。
 

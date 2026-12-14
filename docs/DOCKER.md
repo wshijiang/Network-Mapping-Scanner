@@ -1,10 +1,12 @@
 # Docker 扫描端部署
 
+> **更名兼容** · 新镜像名仅适用于更名后发布的版本。使用历史版本时请保留原镜像地址和标签。升级时保留原 Compose 项目名和挂载路径，以便继续使用原有数据卷。
+
 启动配置检查兼容文件部署和 Docker env 配置；终端、日志及控制端 Web 提示见 [启动配置检查](CONFIG_CHECK.md)。
 
 [项目首页](../README.md) · [部署总览与原生安装](DEPLOYMENT.md) · [文档中心](README.md) · [masscan](MASSCAN.md) · [恢复](recovery.md)
 
-镜像 `ghcr.io/wshijiang/network-mapping-scanner` 支持 Linux AMD64/ARM64，包含 scanner-rs、
+镜像 `ghcr.io/wshijiang/cyberspace-mapping-scanner` 支持 Linux AMD64/ARM64，包含 cyberspace-mapping-scanner、
 官方 masscan 1.3.2、zgrab2 master 快照 `835aa538`（2026-10-22 UTC，含 RDP） 和 Nuclei v3.11.1。全部工具固定提交，Nuclei 默认关闭，
 镜像内置官方最新稳定版模板，CI 在 prepare 中解析一次不可变提交供两种架构共用。许可证及对应源码见 [第三方工具说明](../docker/THIRD_PARTY.md)。
 Rust 1.98.0、Go 1.26.8 与运行环境均基于 Debian 12，基础镜像固定多架构 digest。
@@ -53,7 +55,7 @@ NM__SCANNER__SERVER_SCHEME=http
 CLI 在启动或健康检查时显示 `deployment`、`config_source` 和 `transport`。镜像声明 `NM_DEPLOYMENT=docker`，扫描端通过心跳让服务端管理员看到相同信息。
 
 ```sh
-docker compose exec scanner scanner-rs --config-source env \
+docker compose exec scanner cyberspace-mapping-scanner --config-source env \
   --database /var/lib/network-mapping-scanner/scanner-state.sqlite3 \
   --log-directory /var/log/network-mapping-scanner --health-check
 ```
@@ -183,10 +185,10 @@ Compose 项目名默认为 `network-mapping-scanner`。同一 Docker 主机部�
 
 ```sh
 docker buildx build --build-arg REVISION="$(git rev-parse HEAD)" \
-  --tag network-mapping-scanner:local --load .
+  --tag cyberspace-mapping-scanner:local --load .
 ```
 
-把 `.env` 中 `SCANNER_IMAGE` 设置为 `network-mapping-scanner:local`，使用前述配置与启动步骤；本地镜像无需执行远端 `pull`。此构建不会发布镜像，工具和模板来源仍以 Dockerfile 固定提交为准。
+把 `.env` 中 `SCANNER_IMAGE` 设置为 `cyberspace-mapping-scanner:local`，使用前述配置与启动步骤；本地镜像无需执行远端 `pull`。此构建不会发布镜像，工具和模板来源仍以 Dockerfile 固定提交为准。
 
 ## GitHub 自动构建与发布
 
@@ -241,8 +243,8 @@ tag 必须与 Cargo.toml/Cargo.lock 版本一致，且提交已包含于远端 `
 
 | 标签 | 运行架构 |
 | --- | --- |
-| `ghcr.io/wshijiang/network-mapping-scanner-amd64:latest` | 仅 Linux AMD64，保留该架构的构建证明 |
-| `ghcr.io/wshijiang/network-mapping-scanner-arm64:latest` | 仅 Linux ARM64，保留该架构的构建证明 |
+| `ghcr.io/wshijiang/cyberspace-mapping-scanner-amd64:latest` | 仅 Linux AMD64，保留该架构的构建证明 |
+| `ghcr.io/wshijiang/cyberspace-mapping-scanner-arm64:latest` | 仅 Linux ARM64，保留该架构的构建证明 |
 
 `docker/latest.py` 先读回正式版本，核对组件、Git tag 对应提交、两种架构的配置和各自证明的关联。
 按数值比较稳定版本，旧版本不能覆盖更新的 latest；预发布版本不移动 latest。

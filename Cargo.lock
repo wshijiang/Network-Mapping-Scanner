@@ -363,6 +363,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "cyberspace-mapping-scanner"
+version = "0.1.22"
+dependencies = [
+ "base64",
+ "chrono",
+ "clap",
+ "fs2",
+ "hickory-resolver",
+ "ipnet",
+ "libc",
+ "md-5",
+ "netfp",
+ "openssl",
+ "quinn",
+ "regex",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "toml_edit",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1691,39 +1724,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "scanner-rs"
-version = "0.1.22"
-dependencies = [
- "base64",
- "chrono",
- "clap",
- "fs2",
- "hickory-resolver",
- "ipnet",
- "libc",
- "md-5",
- "netfp",
- "openssl",
- "quinn",
- "regex",
- "reqwest",
- "ring",
- "rusqlite",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "toml_edit",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]

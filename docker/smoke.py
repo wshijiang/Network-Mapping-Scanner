@@ -135,8 +135,8 @@ def main():
             bundled = '/opt/nuclei-templates/bundled'
             template_revision = docker('run', '--rm', '--entrypoint', 'cat', image,
                                        bundled+'/NM-BUNDLED-REVISION').stdout.splitlines()
-            assert template_revision == [labels['io.network-mapping.nuclei-templates.version'],
-                                         labels['io.network-mapping.nuclei-templates.revision']]
+            assert template_revision == [labels['io.cyberspace-mapping.nuclei-templates.version'],
+                                         labels['io.cyberspace-mapping.nuclei-templates.revision']]
             catalog = docker('run', '--rm', '--read-only', '--network', 'none',
                              '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
                              '--tmpfs', '/var/lib/network-mapping-scanner:rw,size=128m',

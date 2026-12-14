@@ -1,8 +1,10 @@
 [package]
-name = "scanner-rs"
+name = "cyberspace-mapping-scanner"
 version = "0.1.22"
 edition = "2024"
-default-run = "scanner-rs"
+description = "Cyberspace Mapping Scanner (experimental)"
+homepage = "https://docs.abdc.world/a/"
+default-run = "cyberspace-mapping-scanner"
 
 [dependencies]
 base64 = "0.22"

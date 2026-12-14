@@ -357,9 +357,9 @@ Web 入口为「扫描器 → 配置 → JARM 主动采集」，可修改 `enabl
 
 ```bash
 # 使用实际扫描器 UUID 替换 <ID>；可在命令前指定 --config /path/to/config.toml。
-network_mapping_server scanner-config show <ID>
-network_mapping_server scanner-config set-jarm <ID> --enabled true --concurrency 4 --probe-timeout-seconds 3 --max-stage-seconds 60 --change-reason "授权资产盘点"
-network_mapping_server scanner-config set-jarm <ID> --enabled false --change-reason "暂停额外 TLS 握手"
+cyberspace-mapping-server scanner-config show <ID>
+cyberspace-mapping-server scanner-config set-jarm <ID> --enabled true --concurrency 4 --probe-timeout-seconds 3 --max-stage-seconds 60 --change-reason "授权资产盘点"
+cyberspace-mapping-server scanner-config set-jarm <ID> --enabled false --change-reason "暂停额外 TLS 握手"
 ```
 
 `set-jarm` 仅修改给出的字段，保留其他 JARM 参数和网页抓取、端口扫描等配置；不传任何修改字段会报错。参数范围与 Web 相同，`--enabled` 必须显式传 `true` 或 `false`，变更原因最多 500 个字符。每次成功更新都在同一事务中写入新修订、历史与审计；如果 Web 或另一个 CLI 已先修改配置，则报修订冲突并退出，不覆盖并发更新。`show` 可核对当前文档和修订；现有 `set-web-content` 命令继续可用。
