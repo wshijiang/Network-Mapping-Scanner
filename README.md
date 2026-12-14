@@ -1,6 +1,8 @@
-# Network Mapping Scanner
+# Cyberspace Mapping Scanner
 
-**Network Mapping 的分布式扫描节点**
+> **实验性项目** · 接口、配置和数据格式可能发生不兼容变更。升级前请备份数据并在独立环境中验证。
+
+**Cyberspace Mapping 的分布式扫描节点**
 
 负责注册认证、领取任务、执行扫描流水线并上传结构化结果。支持持久化恢复、租约续期、IPv4/IPv6 能力探测和远程日志诊断。
 
@@ -8,7 +10,7 @@
 
 ## 版本与升级
 
-本次准备 **扫描器 0.1.22**，配套服务端 **0.1.31**、扫描器 **0.1.22**、控制台 **0.1.25**。release PR 待审，tag 尚未推送；更新内容见[CHANGELOG](docs/CHANGELOG.md)，升级顺序与合并后 tag 核对见[配套发布指南](https://github.com/wshijiang/network-mapping/blob/main/docs/RELEASING.md)。配套服务端自 0.1.30 升级为幂等增量迁移，更旧版本须先完成传输端点迁移；模块套件使用 IPC **3**。
+本次准备 **扫描器 0.1.22**，配套服务端 **0.1.31**、扫描器 **0.1.22**、控制台 **0.1.25**。release PR 待审，tag 尚未推送；更新内容见[CHANGELOG](docs/CHANGELOG.md)，升级顺序与合并后 tag 核对见[配套发布指南](https://docs.abdc.world/s/RELEASING/)。配套服务端自 0.1.30 升级为幂等增量迁移，更旧版本须先完成传输端点迁移；模块套件使用 IPC **3**。
 
 ## 扫描能力
 
@@ -44,7 +46,7 @@ flowchart LR
 - Linux，Rust / Cargo（edition 2024）。
 - 端口扫描节点安装 masscan，并具备发包所需权限。
 - 服务识别节点安装 zgrab2；漏洞扫描节点另需 Nuclei 和经过审核的签名模板目录。
-- 可访问已部署的 Network Mapping HTTPS 服务端。
+- 可访问已部署的 Cyberspace Mapping HTTPS 服务端。
 
 ### 2. 获取并编译
 

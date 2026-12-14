@@ -865,6 +865,6 @@ DEBUG 日志覆盖配置加载、启动模式、任务 HTTP 状态、任务上�
 紧凑字段保持原始 JSON 路径，逐项检查序列化后的大小；响应头统一保留为 `server` 数组。
 新增字段应同步服务端协议适配与固定样本，不能把未知字段名或软件包版本当作系统版本。
 回归检查：`cargo test --locked scan::engines::zgrab2`，并检查上传批次大小约束。
-服务端规则、权限和历史重算见[识别维护说明](https://github.com/wshijiang/network-mapping/blob/main/docs/OS_DETECTION_DEVELOPMENT.md)。
+服务端规则、权限和历史重算见[识别维护说明](https://docs.abdc.world/s/OS_DETECTION_DEVELOPMENT/)。
 
 服务识别与上传的基准、计时日志和分阶段定位方法见 [性能核查](SCAN_PERFORMANCE.md)。
