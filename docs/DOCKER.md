@@ -113,8 +113,8 @@ CLI 在启动或健康检查时显示 `deployment`、`config_source` 和 `transp
 
 ```sh
 docker compose --env-file docker/.env -f docker/compose.example.yml exec scanner cyberspace-mapping-scanner --config-source env \
-  --database /var/lib/network-mapping-scanner/scanner-state.sqlite3 \
-  --log-directory /var/log/network-mapping-scanner --health-check
+  --database /var/lib/cyberspace-mapping-scanner/scanner-state.sqlite3 \
+  --log-directory /var/log/cyberspace-mapping-scanner --health-check
 ```
 
 ## 权限、网络与状态
@@ -198,6 +198,8 @@ SQLite 上传恢复和审核模板联调。没有周期执行 --health-check：�
 - 监控 scanner-data、scanner-logs 的磁盘空间，备份配置与状态，并确认每个节点使用不同数据卷。
 
 ## 升级与恢复
+
+新版镜像将容器内程序工作目录、状态及日志目录改为 `/opt/cyberspace-mapping-scanner`、`/var/lib/cyberspace-mapping-scanner` 和 `/var/log/cyberspace-mapping-scanner`，旧路径保留为兼容符号链接。使用新版 Compose 时项目名和命名卷名不变，原状态卷直接挂载到新路径，不需要重新注册。升级前先停止节点并备份整个状态卷；自定义挂载、CLI 参数及 TOML 中的容器路径应同步改为新路径，不要将挂载直接指向旧符号链接。回滚旧镜像时恢复其对应的旧版 Compose 与路径。
 
 1. 记录当前镜像 digest、引擎/模板版本和配置，核对目标版本的协议及 schema 兼容性。先验收服务端，再选择一个节点试升级；暂停新任务分配并等待上传完成。
 2. 在 `.env` 中修改 `SCANNER_IMAGE` 为固定版本/digest，保持服务端地址、项目名和卷不变，先校验、拉取并停止节点：

@@ -86,8 +86,12 @@ RUN test "${#NUCLEI_TEMPLATES_REVISION}" = 40 \
 
 FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587 AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 libpcap0.8 && rm -rf /var/lib/apt/lists/* \
-    && install -d -m 0700 /var/lib/network-mapping-scanner /var/log/network-mapping-scanner /root/.config/zgrab2
-WORKDIR /opt/network-mapping-scanner
+    && install -d -m 0700 /var/lib/cyberspace-mapping-scanner /var/log/cyberspace-mapping-scanner /root/.config/zgrab2 \
+    && install -d /opt/cyberspace-mapping-scanner \
+    && ln -s cyberspace-mapping-scanner /opt/network-mapping-scanner \
+    && ln -s cyberspace-mapping-scanner /var/lib/network-mapping-scanner \
+    && ln -s cyberspace-mapping-scanner /var/log/network-mapping-scanner
+WORKDIR /opt/cyberspace-mapping-scanner
 COPY --from=rust-builder /out/cyberspace-mapping-scanner /out/scanner-worker /out/scanner-package /usr/local/bin/
 RUN ln -s cyberspace-mapping-scanner /usr/local/bin/scanner-rs
 COPY --from=tools-builder /out/masscan /out/zgrab2 /out/nuclei /usr/local/bin/
@@ -112,6 +116,6 @@ RUN printf 'scanner-version=%s\nscanner-commit=%s\narchitecture=%s\nrust=1.99.0\
 RUN printf 'nuclei-templates-version=%s\nnuclei-templates-commit=%s\n' "$NUCLEI_TEMPLATES_VERSION" "$NUCLEI_TEMPLATES_REVISION" >> BUILD-INFO
 # Existing shutdown handling listens for SIGINT; use the same signal in Compose.
 STOPSIGNAL SIGINT
-ENV XDG_CONFIG_HOME=/var/lib/network-mapping-scanner/config XDG_CACHE_HOME=/var/lib/network-mapping-scanner/cache NM_DEPLOYMENT=docker
+ENV XDG_CONFIG_HOME=/var/lib/cyberspace-mapping-scanner/config XDG_CACHE_HOME=/var/lib/cyberspace-mapping-scanner/cache NM_DEPLOYMENT=docker
 ENTRYPOINT ["cyberspace-mapping-scanner"]
-CMD ["--config-source", "env", "--database", "/var/lib/network-mapping-scanner/scanner-state.sqlite3", "--state-file", "/var/lib/network-mapping-scanner/scanner-state.json", "--log-directory", "/var/log/network-mapping-scanner"]
+CMD ["--config-source", "env", "--database", "/var/lib/cyberspace-mapping-scanner/scanner-state.sqlite3", "--state-file", "/var/lib/cyberspace-mapping-scanner/scanner-state.json", "--log-directory", "/var/log/cyberspace-mapping-scanner"]
