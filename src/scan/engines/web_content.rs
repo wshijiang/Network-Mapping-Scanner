@@ -293,7 +293,7 @@ fn strip_nul(value: &str) -> String {
 }
 
 fn md5_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Md5::digest(bytes))
+    hex::encode(Md5::digest(bytes))
 }
 
 fn build_client(
